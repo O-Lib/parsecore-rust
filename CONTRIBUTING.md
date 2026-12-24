@@ -64,3 +64,11 @@ Other calculators often lag behind the game, so please compare with the game its
 Titles follow [Conventional Commits](https://www.conventionalcommits.org/), like `fix(catch): ...`. The scopes are
 `beatmap`, `osu`, `taiko`, `catch`, `mania`, `mods`, `pp`, `scoring`, `readme`, `docs`, `ci` and `packaging`. New
 dependencies and `unsafe` aren't accepted.
+
+<div align="center">
+
+<img src="https://raw.githubusercontent.com/catppuccin/catppuccin/main/assets/footers/gray0_ctp_on_line.svg?sanitize=true" />
+
+<code>&copy; 2026 <a href="https://github.com/O-Lib">O!Lib Team</a></code>
+
+</div>
