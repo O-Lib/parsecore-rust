@@ -1,7 +1,7 @@
 <div align="center">
 
 <p align="center">
-  <img width="500" alt="parsecore" src="https://i.imgur.com/0PN1KtX.png">
+  <img width="500" alt="parsecore" src="https://i.imgur.com/JhpYxMJ.png">
 </p>
 
 **A Rust library for osu! beatmaps: parsing, mods, star rating and performance points.**
