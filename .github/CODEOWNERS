@@ -1,0 +1,23 @@
+# CODEOWNERS automatically assigns reviewers for changed files.
+# Last matching pattern takes precedence.
+
+# Default: all files
+* @Error44s @DevilPedrow
+
+# Core library
+/src/ @Error44s @DevilPedrow
+/src/map/ @DevilPedrow @Error44s
+
+# GitHub configuration & CI
+/.github/ @Error44s @DevilPedrow
+
+# Documentation
+*.md @Error44s @DevilPedrow
+
+# Tests & benchmarks
+/tests/ @Error44s @DevilPedrow
+/benches/ @Error44s @DevilPedrow
+
+# Build & packaging
+Cargo.toml @Error44s @DevilPedrow
+Cargo.lock @Error44s @DevilPedrow
