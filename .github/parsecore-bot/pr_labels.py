@@ -140,8 +140,8 @@ def _apply(issue, add: list[str], remove: list[str]) -> None:
     for label in remove:
         try:
             issue.remove_from_labels(label)
-        except Exception:
-            pass
+        except Exception as error:
+            print(f"warning: couldn't remove the label {label!r}: {error}", file=sys.stderr)
     if add:
         issue.add_to_labels(*add)
 
