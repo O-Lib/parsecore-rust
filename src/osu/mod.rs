@@ -140,7 +140,7 @@ pub(crate) fn difficulty(map: &Beatmap, mods: &Mods) -> Difficulty {
 
     let last = map.objects.iter().map(HitObject::end).fold(f64::MIN, f64::max);
     let rate = mods.rate_between(map.objects[0].time, last);
-    let steps = Steps::new(&field, rate, windows(settings.od)[0]);
+    let steps = Steps::new(&field, map, rate, settings.od);
     let mut aim = aim::Aim::new(mods, &steps);
     let mut speed = speed::Speed::new(mods, &steps);
     let mut reading = reading::Reading::new(mods, &steps);
@@ -154,7 +154,7 @@ pub(crate) fn difficulty(map: &Beatmap, mods: &Mods) -> Difficulty {
         }
     }
 
-    let harmonic = Harmonic::new(steps.list.len());
+    let harmonic = Harmonic::new(steps.list.len(), 0.9);
     let (aim, heads) = (aim.with_sliders.finish(), aim.heads_only.finish());
     let speed = speed.finish(&harmonic);
     let (reading, hard_reading_notes) = reading.finish(&harmonic);
@@ -221,6 +221,11 @@ fn together(reading: f64, flashlight: f64) -> f64 {
     } else {
         norm(1.1, &[reading, flashlight * within(flashlight / reading, 0.25, 1.0)])
     }
+}
+
+/// How many full spins a spinner takes, if it lasts this many milliseconds.
+fn needed_spins(length: f64, od: f32) -> i32 {
+    (between(f64::from(od), (90.0, 150.0, 225.0)) / 60.0 * (length / 1000.0) + 0.0001) as i32
 }
 
 /// Half spins of a spinner: how many are possible, and how many are needed before there is a bonus.
