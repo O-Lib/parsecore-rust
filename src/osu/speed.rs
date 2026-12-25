@@ -215,9 +215,11 @@ impl Speed {
                         if same(last_island) {
                             *seen += 1;
                         }
-                        let seen = f64::from(*seen);
-                        let power = logistic(f64::from(island.gap.unwrap_or(i32::MAX)), 58.33, 0.24, 2.75);
-                        value *= (3.0 / seen).min(pow(1.0 / seen, power));
+                        if *seen > 1 {
+                            let seen = f64::from(*seen);
+                            let power = logistic(f64::from(island.gap.unwrap_or(i32::MAX)), 58.33, 0.24, 2.75);
+                            value *= (3.0 / seen).min(pow(1.0 / seen, power));
+                        }
                     } else {
                         self.islands.push((island, 1));
                     }
