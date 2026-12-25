@@ -406,7 +406,12 @@ impl Mods {
             Value::Number(_) => Err(wrong()),
         };
         let limit = |low: f64, high: f64| number().map(|number| Some(number.clamp(low, high) as f32));
-        let hundredths = |low: f64, high: f64| number().map(|number| (number.clamp(low, high) * 100.0).round_ties_even() / 100.0);
+        // Rounded to one of `parts` steps between two whole numbers. 1.035 has to be exactly in the middle of two
+        // hundredths, so what a computer gets wrong in the last digits goes first.
+        let steps = |low: f64, high: f64, parts: f64| {
+            number().map(|number| ((number.clamp(low, high) * parts * 1e10).round() / 1e10).round_ties_even() / parts)
+        };
+        let hundredths = |low: f64, high: f64| steps(low, high, 100.0);
         if !self.has(one) {
             self.add(one);
         }
@@ -449,10 +454,10 @@ impl Mods {
             (Mod::Classic, "no_slider_head_accuracy") => self.easy_heads = switch()?,
             (Mod::Hidden, "only_fade_approach_circles") => self.only_approach = switch()?,
             (Mod::Deflate, "start_scale") => {
-                self.start_scale = ((number()?.clamp(1.0, 25.0) as f32 / 0.1).round_ties_even() as f64 * f64::from(0.1_f32)) as f32;
+                self.start_scale = steps(1.0, 25.0, 10.0)? as f32;
             }
             (Mod::Magnetised, "attraction_strength") => {
-                self.pull = (f64::from((number()? as f32).clamp(0.05, 1.0) / 0.05).round_ties_even() * f64::from(0.05_f32)) as f32;
+                self.pull = steps(0.05, 1.0, 20.0)? as f32;
             }
             (Mod::SimplifiedRhythm, "one_third_conversion") => self.simpler[0] = switch()?,
             (Mod::SimplifiedRhythm, "one_sixth_conversion") => self.simpler[1] = switch()?,
@@ -551,6 +556,7 @@ impl Mods {
         }
         if self.has(Mod::Adjust) {
             map.cs = self.cs.unwrap_or(map.cs);
+            // Only osu! itself goes below zero.
             map.ar = self.ar.map_or(map.ar, |ar| if mode == Mode::Osu { ar } else { ar.max(0.0) });
             map.od = self.od.unwrap_or(map.od);
             map.hp = self.hp.unwrap_or(map.hp);
