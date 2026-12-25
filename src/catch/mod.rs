@@ -177,7 +177,7 @@ struct Movement {
     scale: f32,
     fade: Fade,
     sections: Sections,
-    /// The last steps, at most [`MEMORY`] of them.
+    /// The last steps. Only [`MEMORY`] of them matter, the others are thrown away now and then.
     steps: Vec<Step>,
     now: f64,
     last_time: f64,
@@ -193,7 +193,7 @@ impl Movement {
             scale,
             fade: Fade::new(0.2),
             sections: Sections::new(750.0),
-            steps: Vec::with_capacity(MEMORY),
+            steps: Vec::with_capacity(4 * MEMORY),
             now: 0.0,
             last_time: 0.0,
             player: catches.first().map_or(0.0, |first| first.x * scale),
@@ -206,8 +206,8 @@ impl Movement {
         let goal = to.x * self.scale;
         let reach = HALF_PLATE - 16.0;
         let moved = self.player.max(goal - reach).min(goal + reach);
-        if self.steps.len() == MEMORY {
-            self.steps.remove(0);
+        if self.steps.len() == 4 * MEMORY {
+            self.steps.drain(..=3 * MEMORY);
         }
         self.steps.push(Step { time: delta.max(40.0), way: moved - self.player, exact: goal - self.player });
         self.player = if from.spare.is_none() { goal } else { moved };
@@ -215,7 +215,8 @@ impl Movement {
         let time = to.time / self.rate;
         self.sections.go_to(time, |start| self.now * self.fade.after(start - self.last_time));
         self.last_time = time;
-        self.now = self.now * self.fade.after(delta) + effort(&self.steps, from.spare, self.rate);
+        self.now =
+            self.now * self.fade.after(delta) + effort(&self.steps[self.steps.len().saturating_sub(MEMORY)..], from.spare, self.rate);
         self.sections.add(self.now);
     }
 
