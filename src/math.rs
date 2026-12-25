@@ -119,9 +119,9 @@ pub(crate) fn within(value: f64, low: f64, high: f64) -> f64 {
 /// Where a setting from 0 to 10 lands between three values.
 pub(crate) fn between(setting: f64, (at_0, at_5, at_10): (f64, f64, f64)) -> f64 {
     if setting > 5.0 {
-        at_5 + (at_10 - at_5) * (setting - 5.0) / 5.0
+        at_5 + (at_10 - at_5) * ((setting - 5.0) / 5.0)
     } else if setting < 5.0 {
-        at_5 + (at_5 - at_0) * (setting - 5.0) / 5.0
+        at_5 + (at_5 - at_0) * ((setting - 5.0) / 5.0)
     } else {
         at_5
     }
