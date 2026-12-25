@@ -54,7 +54,7 @@ cargo fmt --check
 The tests compare every digit on Windows and allow for tiny differences elsewhere, because every system has its own `pow`.
 Please never add real maps, because they belong to their mappers.
 
-## Reporting a wrong value
+### Reporting a wrong value
 
 Tell us the map, the mode, the mods, what ParseCore says and what the game says. We also need your version and operating
 system. Other calculators are often behind the game, so please compare with the game itself.
