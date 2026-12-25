@@ -28,7 +28,7 @@ use super::steps::{Step, Steps};
 use crate::{
     math::{add_up, blend, cos_until, logistic, mix, norm, pow, progress, within},
     mods::{Mod, Mods},
-    skill::{Fade, Harmonic, Sections},
+    skill::{Fade, Harmonic, Known, Sections},
 };
 
 /// Notes further away than this don't matter.
@@ -49,6 +49,20 @@ pub(super) struct Reading {
     calm_until: Option<f64>,
     calm_notes: f64,
     all: Vec<f64>,
+    turns: Vec<Turn>,
+    /// How long notes are visible is nearly always the same, so what follows from it is remembered.
+    short: Known,
+    long: Known,
+}
+
+/// What a note tells the notes after it about its angle.
+struct Turn {
+    time: f64,
+    angle: f64,
+    unstacked: f64,
+    closeness: f64,
+    /// How much the angles alternate from here on, pi if they don't.
+    alternates: f64,
 }
 
 /// How much a note counts that is this far away: fully at first, and nothing at the end of the window.
@@ -72,6 +86,9 @@ impl Reading {
             calm_until: None,
             calm_notes: 0.0,
             all: Vec::with_capacity(steps.list.len()),
+            turns: (0..steps.list.len()).map(|i| Turn::new(&steps.list[i..])).collect(),
+            short: Known::new(),
+            long: Known::new(),
         }
     }
 
@@ -107,7 +124,7 @@ impl Reading {
         let speed = (step.lazy_jump / step.gap).max(1.0);
         let coming = coming(steps, i);
         let passed = passed(steps, i, preempt);
-        let turns = turns(steps, i);
+        let turns = turns(&self.turns[..=i]);
 
         let mut ahead = coming.sqrt();
         if let Some(next) = steps.list.get(i + 1) {
@@ -117,15 +134,15 @@ impl Reading {
         let dense = pow(dense, 0.45) * 2.4;
 
         let hidden = if self.hidden { self.hidden(steps, i, preempt, coming, passed, turns, speed) } else { 0.0 };
-        let short = pow((500.0 - preempt + (preempt - 500.0).abs()) / 2.0, 2.5) / 140_000.0 * (turns * speed);
+        let short = self.short.get(preempt, || pow((500.0 - preempt + (preempt - 500.0).abs()) / 2.0, 2.5) / 140_000.0) * (turns * speed);
         norm(1.5, &[short, hidden, dense]) * (1.0 / (1.0 - self.tempo.after(step.gap)))
     }
 
     /// How much harder a note is to read with Hidden.
     #[allow(clippy::too_many_arguments)]
-    fn hidden(&self, steps: &Steps, i: usize, preempt: f64, coming: f64, passed: f64, turns: f64, speed: f64) -> f64 {
+    fn hidden(&mut self, steps: &Steps, i: usize, preempt: f64, coming: f64, passed: f64, turns: f64, speed: f64) -> f64 {
         let (step, last) = (&steps.list[i], &steps.list[i - 1]);
-        let value = (pow(preempt, 2.2) * 0.01 + pow(coming + passed, 3.3) * 3.0) * turns * speed * 0.01;
+        let value = (self.long.get(preempt, || pow(preempt, 2.2) * 0.01) + pow(coming + passed, 3.3) * 3.0) * turns * speed * 0.01;
         let mut value = pow(value, 0.4) * 0.28;
         // Stacked notes that are gone before the one on top of them is hit.
         if step.lazy_jump == 0.0 && steps.visible(step, last.map_time, true) == 0.0 && last.time > step.time - preempt {
@@ -166,40 +183,47 @@ fn coming(steps: &Steps, i: usize) -> f64 {
 /// How much the notes that were visible together with this one were in its way.
 fn passed(steps: &Steps, i: usize, preempt: f64) -> f64 {
     let step = &steps.list[i];
+    let shown = steps.shown(step);
     let mut total = 0.0;
     for last in steps.list[..i].iter().rev() {
         let away = step.time - last.time;
         if away > WINDOW || last.time < step.time - preempt {
             break;
         }
-        total += steps.visible(step, last.map_time, false) * last.spread * weight_after(away);
+        total += shown(last.map_time) * last.spread * weight_after(away);
     }
     total
 }
 
+impl Turn {
+    /// The first of these steps. The three after it say whether its angle comes back.
+    fn new(steps: &[Step]) -> Self {
+        let step = &steps[0];
+        let mut alternates = PI;
+        if let [old, last, second, third, ..] = steps
+            && ![old, last, second, third].iter().any(|step| step.angle.is_nan())
+        {
+            let changes = (second.angle - old.angle).abs() + (third.angle - last.angle).abs();
+            let sharp = progress(old.angle.min(last.angle) * 180.0 / PI, 20.0, 5.0);
+            let weight = sharp * progress(old.angle.max(last.angle) * 180.0 / PI, 60.0, 120.0);
+            alternates = blend(PI, 0.1 * changes, weight);
+        }
+        Self { time: step.time, angle: step.angle, unstacked: step.unstacked, closeness: step.closeness, alternates }
+    }
+}
+
 /// Falls from 1 to 0.2 if the angles of the last two seconds were all the same.
-fn turns(steps: &Steps, i: usize) -> f64 {
-    let step = &steps.list[i];
+fn turns(turns: &[Turn]) -> f64 {
+    let Some((step, before)) = turns.split_last() else { return 1.0 };
     if step.angle.is_nan() {
         return 1.0;
     }
     let mut same = 0.0;
-    let angle = |back: usize| steps.list[i - back].angle;
-    for back in 1..=i {
-        let old: &Step = &steps.list[i - back];
+    for (between, old) in before.iter().rev().enumerate() {
         if !old.angle.is_nan() {
             let differs = (step.angle - old.angle).abs();
-            let mut alternates = PI;
-            if back >= 3 {
-                let (last, second, third) = (angle(back - 1), angle(back - 2), angle(back - 3));
-                if !last.is_nan() && !second.is_nan() && !third.is_nan() {
-                    let changes = (second - old.angle).abs() + (third - last).abs();
-                    let sharp = progress(old.angle.min(last) * 180.0 / PI, 20.0, 5.0);
-                    let weight = sharp * progress(old.angle.max(last) * 180.0 / PI, 60.0, 120.0);
-                    alternates = blend(PI, 0.1 * changes, weight);
-                }
-            }
-            same += cos_until(30.0, differs.min(alternates) * old.unstacked) * old.closeness;
+            let differs = if between >= 2 { differs.min(old.alternates) } else { differs };
+            same += cos_until(30.0, differs * old.unstacked) * old.closeness;
         }
         if step.time - old.time >= 2000.0 {
             break;
