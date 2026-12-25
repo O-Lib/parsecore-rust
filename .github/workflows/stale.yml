@@ -35,14 +35,14 @@ jobs:
           close-issue-label: 'Status: Wont Fix'
           exempt-issue-labels: 'Status: In Progress,Status: Blocked,Priority: Critical,Priority: High'
           stale-issue-message: |
-            This issue has had no activity for 30 days and has been marked as stale.
+            Nothing has happened here for 30 days, so this issue is now marked as stale.
 
-            If it is still relevant, please leave a comment or update the issue and the stale label will be removed automatically. If no activity occurs within the next 14 days, this issue will be closed automatically.
+            If it's still relevant, please leave a comment and the label will be removed. Otherwise the issue will be closed in 14 days.
 
           close-issue-message: |
-            This issue has been closed automatically due to inactivity.
+            This issue was closed because there was no activity for a while.
 
-            If you believe it is still relevant, feel free to reopen it with additional context.
+            If it's still relevant, please leave a comment with any new details so we can reopen it.
 
           days-before-pr-stale: 21
           days-before-pr-close: 7
@@ -50,14 +50,14 @@ jobs:
           close-pr-label: 'Status: Wont Fix'
           exempt-pr-labels: 'Status: In Progress,Status: Blocked,PR: Do Not Merge,Priority: Critical,Priority: High'
           stale-pr-message: |
-            This pull request has had no activity for 21 days and has been marked as stale.
+            Nothing has happened here for 21 days, so this pull request is now marked as stale.
 
-            If it is still being worked on, please push a commit or leave a comment and the stale label will be removed automatically. If no activity occurs within the next 7 days, this pull request will be closed automatically.
+            If you're still working on it, please push a commit or leave a comment and the label will be removed. Otherwise the pull request will be closed in 7 days.
 
           close-pr-message: |
-            This pull request has been closed automatically due to inactivity.
+            This pull request was closed because there was no activity for a while.
 
-            If you would like to continue this work, feel free to reopen it or open a new pull request.
+            If you'd like to continue, please leave a comment so we can reopen it, or open a new pull request.
 
           remove-stale-when-updated: true
           ascending: true
