@@ -34,6 +34,7 @@ use super::notes::{Drum, Track};
 use crate::{
     map::Beatmap,
     math::{bell, logistic, logistic_exp, pow, progress},
+    skill::Known,
 };
 
 /// Rhythms that differ less than this feel the same.
@@ -284,24 +285,25 @@ fn rhythms(steps: &mut [Step], hits: &[usize], great: f64) {
 
     let mut by_pattern = vec![0.0; groups.len()];
     let away: Vec<f64> = groups.iter().map(|group| group.away).collect();
+    let mut known = Known::new();
     let mut before = None;
     for pattern in alike(&away) {
         let every = if pattern.len() > 1 { away[pattern.start + 1] } else { away[pattern.start] };
-        by_pattern[pattern.start] = 1.15 * change(before.map_or(1.0, |before| every / before));
+        by_pattern[pattern.start] = 1.15 * change(before.map_or(1.0, |before| every / before), &mut known);
         before = Some(every);
     }
     for (g, range) in ranges.iter().enumerate() {
         let boring = boring(&groups, g, great);
-        let by_group = 10.0 * by_group(&groups, g, great, boring);
+        let by_group = 10.0 * by_group(&groups, g, great, boring, &mut known);
         let after_gap = g.checked_sub(1).map_or(1.0, |last| after_gap(&groups[last]));
         steps[hits[range.start]].rhythm = by_group.max(by_pattern[g]) * boring * after_gap;
     }
 }
 
 /// How hard the rhythm of a group is after the one before it.
-fn by_group(groups: &[Group], g: usize, great: f64, boring: f64) -> f64 {
+fn by_group(groups: &[Group], g: usize, great: f64, boring: f64, known: &mut Known) -> f64 {
     let group = &groups[g];
-    let mut value = change(group.ratio) * boring;
+    let mut value = change(group.ratio, known) * boring;
     if let Some(every) = g.checked_sub(1).and_then(|last| groups[last].every)
         && group.count > 1
     {
@@ -332,14 +334,16 @@ fn after_gap(last: &Group) -> f64 {
 }
 
 /// How hard it is to change the speed by this factor. Whole numbers and simple fractions are easy.
-fn change(ratio: f64) -> f64 {
+fn change(ratio: f64, known: &mut Known) -> f64 {
     let ratio = if ratio.is_normal() { ratio } else { 0.0 };
-    let mut value = 0.0;
-    for part in 1..=8 {
-        value += -pow((f64::from(part) * PI * ratio).cos(), 4.0);
-    }
-    value += 8.0 / (1.0 + ratio);
-    value += bell(ratio, 1.0, 0.5, 1.0);
-    value -= bell(ratio, 1.0, 0.3, 1.0);
-    value.max(0.0) / 8_f64.sqrt()
+    known.get(ratio, || {
+        let mut value = 0.0;
+        for part in 1..=8 {
+            value += -pow((f64::from(part) * PI * ratio).cos(), 4.0);
+        }
+        value += 8.0 / (1.0 + ratio);
+        value += bell(ratio, 1.0, 0.5, 1.0);
+        value -= bell(ratio, 1.0, 0.3, 1.0);
+        value.max(0.0) / 8_f64.sqrt()
+    })
 }
