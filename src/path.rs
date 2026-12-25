@@ -72,6 +72,8 @@ pub struct Path {
     wanted: Option<f64>,
     /// The way as a line. Many questions can be answered without it, so it is only drawn when somebody needs it.
     line: OnceLock<Box<[Step]>>,
+    /// Filled as soon as the path was drawn once.
+    drawn: OnceLock<()>,
 }
 
 /// Room to draw in. A map needs only one for all of its sliders.
@@ -119,14 +121,17 @@ impl Path {
         }))
     }
 
-    /// The line for a moment. Keeping all lines of a map would take more memory than the map itself.
+    /// The line for a moment. All lines together take more memory than the map itself, so the first time none is kept.
+    /// Whoever rates a map again will probably do it more often, for example with other mods. That is when lines are kept.
     pub(crate) fn draw<'a>(&'a self, style: Style, paper: &'a mut Paper) -> Line<'a> {
-        if let Some(line) = self.line.get()
-            && !(style.flip_x || style.flip_y || style.thin && self.has_catmull())
-        {
+        let plain = !(style.flip_x || style.flip_y || style.thin && self.has_catmull());
+        if plain && let Some(line) = self.line.get() {
             return Line(line);
         }
         draw(&self.nodes, self.wanted, style, paper);
+        if plain && self.drawn.set(()).is_err() {
+            return Line(self.line.get_or_init(|| paper.line.as_slice().into()));
+        }
         Line(&paper.line)
     }
 
