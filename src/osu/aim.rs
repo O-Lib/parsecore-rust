@@ -29,7 +29,7 @@ use super::{
 use crate::{
     math::{add_up, cos_until, logistic, logistic_exp, mix, norm, pow, progress, smooth, smoother, to_bpm, within},
     mods::{Mod, Mods},
-    skill::{Fade, Peak, Stretches, count_near},
+    skill::{Fade, Known, Peak, Stretches, count_near},
 };
 
 /// The aim skill, once with sliders and once as if only their heads counted.
@@ -44,7 +44,8 @@ pub(super) struct Aim {
     small_bonus: f64,
     small_root: f64,
     fade: Fade,
-    snap_tempo: Tempo,
+    /// A bonus for fast notes.
+    tempo: Known,
 }
 
 /// One strain of aiming. There is one with sliders and one without.
@@ -55,9 +56,6 @@ pub(super) struct Strain {
     all: Vec<f64>,
     sliders: Vec<f64>,
 }
-
-/// A bonus for fast notes, that is the same for all notes with the same distance.
-struct Tempo(f64, f64);
 
 /// What the two versions of the skill see differently.
 #[derive(Clone, Copy, PartialEq)]
@@ -84,7 +82,7 @@ impl Aim {
             small_bonus: pow(steps.small, 1.5),
             small_root: steps.small.sqrt(),
             fade: Fade::new(0.2),
-            snap_tempo: Tempo(f64::NAN, 0.0),
+            tempo: Known::new(),
         }
     }
 
@@ -182,10 +180,7 @@ impl Aim {
         if let Some(speed) = reach.drag_speed {
             snap += (if speed < 1.0 { speed } else { pow(speed, 0.75) }) * 1.5;
         }
-        if step.gap != self.snap_tempo.0 {
-            self.snap_tempo = Tempo(step.gap, 1.0 / (1.0 - pow(0.03, pow(step.gap / 1000.0, 0.65))));
-        }
-        snap * steps.small * self.snap_tempo.1
+        snap * steps.small * self.tempo.get(step.gap, || 1.0 / (1.0 - pow(0.03, pow(step.gap / 1000.0, 0.65))))
     }
 
     /// The difficulty of drawing one line through all notes.
