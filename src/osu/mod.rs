@@ -34,6 +34,7 @@ pub use pp::Performance;
 
 use crate::{
     classic::{ClassicScore, Tally, old_stars},
+    gradual::{self, Skill},
     map::{Beatmap, HitObject, Settings},
     math::{between, cube, norm, pow, within},
     mods::{Mod, Mods},
@@ -97,92 +98,179 @@ pub struct Difficulty {
 
 /// Works out how hard a map is.
 pub(crate) fn difficulty(map: &Beatmap, mods: &Mods) -> Difficulty {
-    let field = Field::new(map, mods);
-    let settings = mods.apply(map.settings, crate::Mode::Osu);
-    let mut result = Difficulty {
-        mods: *mods,
-        settings,
-        stars: 0.0,
-        max_combo: field.max_combo(),
-        circles: 0,
-        sliders: 0,
-        spinners: 0,
-        ticks: 0,
-        aim: 0.0,
-        speed: 0.0,
-        reading: 0.0,
-        flashlight: mods.has(Mod::Flashlight).then_some(0.0),
-        slider_factor: 1.0,
-        hard_aim_sliders: 0.0,
-        hard_aim_notes: 0.0,
-        hard_speed_notes: 0.0,
-        hard_reading_notes: 0.0,
-        speed_notes: 0.0,
-        aim_top_slider_factor: 0.0,
-        speed_top_slider_factor: 0.0,
-        points_per_object: 0.0,
-        classic_factor: 0.0,
-        classic_combo_points: 0.0,
-    };
-    if field.notes.is_empty() {
-        return result;
+    let mut course = Course::new(map, mods);
+    for i in 0..course.steps.list.len() {
+        course.skills.add(&course.steps, i);
     }
-    for note in &field.notes {
-        match &note.shape {
-            Shape::Circle => result.circles += 1,
-            Shape::Slider(drag) => {
-                result.sliders += 1;
-                result.ticks += drag.ticks + drag.repeats;
+    let Course { base, field, factor, harmonic, skills, .. } = course;
+    skills.finish(base, &field, field.notes.len(), factor, &harmonic)
+}
+
+/// A map while it is rated.
+pub(crate) struct Course {
+    /// What is known without looking at the notes.
+    base: Difficulty,
+    field: Field,
+    steps: Steps,
+    harmonic: Harmonic,
+    /// What points for combo were multiplied with before lazer.
+    factor: i64,
+    skills: Skills,
+}
+
+/// All skills while they go through the map.
+#[derive(Clone)]
+struct Skills {
+    aim: aim::Aim,
+    speed: speed::Speed,
+    reading: reading::Reading,
+    flashlight: Option<reading::Flashlight>,
+}
+
+impl Course {
+    /// The map before its first step.
+    pub fn new(map: &Beatmap, mods: &Mods) -> Self {
+        let field = Field::new(map, mods);
+        let settings = mods.apply(map.settings, crate::Mode::Osu);
+        let base = Difficulty {
+            mods: *mods,
+            settings,
+            stars: 0.0,
+            max_combo: 0,
+            circles: 0,
+            sliders: 0,
+            spinners: 0,
+            ticks: 0,
+            aim: 0.0,
+            speed: 0.0,
+            reading: 0.0,
+            flashlight: mods.has(Mod::Flashlight).then_some(0.0),
+            slider_factor: 1.0,
+            hard_aim_sliders: 0.0,
+            hard_aim_notes: 0.0,
+            hard_speed_notes: 0.0,
+            hard_reading_notes: 0.0,
+            speed_notes: 0.0,
+            aim_top_slider_factor: 0.0,
+            speed_top_slider_factor: 0.0,
+            points_per_object: 0.0,
+            classic_factor: 0.0,
+            classic_combo_points: 0.0,
+        };
+        let last = map.objects.iter().map(HitObject::end).fold(f64::MIN, f64::max);
+        let rate = mods.rate_between(map.objects.first().map_or(0.0, |first| first.time), last);
+        let steps = Steps::new(&field, rate, windows(settings.od)[0]);
+        let skills = Skills {
+            aim: aim::Aim::new(mods, &steps),
+            speed: speed::Speed::new(mods, &steps),
+            reading: reading::Reading::new(mods, &steps),
+            flashlight: mods.has(Mod::Flashlight).then(|| reading::Flashlight::new(mods, &steps)),
+        };
+        Self { base, field, harmonic: Harmonic::new(steps.list.len()), steps, factor: old_stars(map, &map.settings), skills }
+    }
+}
+
+impl Skills {
+    /// Rates the step at this place of the list.
+    fn add(&mut self, steps: &Steps, i: usize) {
+        self.aim.add(steps, i);
+        self.speed.add(steps, i);
+        self.reading.add(steps, i);
+        if let Some(flashlight) = &mut self.flashlight {
+            flashlight.add(steps, i);
+        }
+    }
+
+    /// Adds everything up, as if the map had only this many notes.
+    fn finish(self, mut result: Difficulty, field: &Field, count: usize, factor: i64, harmonic: &Harmonic) -> Difficulty {
+        let notes = &field.notes[..count];
+        if notes.is_empty() {
+            return result;
+        }
+        for note in notes {
+            match &note.shape {
+                Shape::Circle => result.circles += 1,
+                Shape::Slider(drag) => {
+                    result.sliders += 1;
+                    result.ticks += drag.ticks + drag.repeats;
+                }
+                Shape::Spinner => result.spinners += 1,
             }
-            Shape::Spinner => result.spinners += 1,
         }
+        result.max_combo = result.circles + 2 * result.sliders + result.ticks + result.spinners;
+
+        let (aim, heads) = (self.aim.with_sliders.finish(), self.aim.heads_only.finish());
+        let speed = self.speed.finish(harmonic);
+        let (reading, hard_reading_notes) = self.reading.finish(harmonic);
+        let per_other = |sliders: f64, all: f64| sliders / (all - sliders).max(1.0);
+        let aim_stars = |value: f64| pow(value, 0.63) * 0.02275;
+        let stars = |value: f64| value.sqrt() * 0.0675;
+
+        result.aim = aim_stars(aim.value);
+        result.speed = stars(speed.value);
+        result.reading = stars(reading);
+        // The game counts the notes of the whole map here, even in the middle of a play.
+        result.flashlight = self.flashlight.map(|flashlight| stars(flashlight.finish(field.notes.len())));
+        result.slider_factor = if aim.value > 0.0 { aim_stars(heads.value) / result.aim } else { 1.0 };
+        result.hard_aim_sliders = aim.hard_sliders;
+        result.hard_aim_notes = aim.hard_notes;
+        result.hard_speed_notes = speed.hard_notes;
+        result.hard_reading_notes = hard_reading_notes;
+        result.speed_notes = speed.relevant_notes;
+        result.aim_top_slider_factor = per_other(heads.top_sliders, heads.hard_notes);
+        result.speed_top_slider_factor = per_other(speed.top_sliders, speed.hard_notes);
+
+        let dark = result.flashlight.map_or(0.0, |stars| 25.0 * (stars * stars));
+        let all = [4.0 * cube(result.aim), harmonic_pp(result.speed), together(harmonic_pp(result.reading), dark)];
+        result.stars = (norm(1.1, &all) * 1.12).cbrt();
+
+        result.points_per_object = points_per_object(notes);
+        result.classic_factor = factor as f64;
+        result.classic_combo_points = count_points(notes, factor).combo as f64;
+        result
+    }
+}
+
+impl gradual::Course for Course {
+    fn objects(&self) -> usize {
+        self.field.notes.len()
     }
 
-    let last = map.objects.iter().map(HitObject::end).fold(f64::MIN, f64::max);
-    let rate = mods.rate_between(map.objects[0].time, last);
-    let steps = Steps::new(&field, rate, windows(settings.od)[0]);
-    let mut aim = aim::Aim::new(mods, &steps);
-    let mut speed = speed::Speed::new(mods, &steps);
-    let mut reading = reading::Reading::new(mods, &steps);
-    let mut flashlight = mods.has(Mod::Flashlight).then(|| reading::Flashlight::new(mods, &steps));
-    for i in 0..steps.list.len() {
-        aim.add(&steps, i);
-        speed.add(&steps, i);
-        reading.add(&steps, i);
-        if let Some(flashlight) = &mut flashlight {
-            flashlight.add(&steps, i);
-        }
+    fn object_end(&self, object: usize) -> f64 {
+        self.field.notes[object].end
     }
 
-    let harmonic = Harmonic::new(steps.list.len());
-    let (aim, heads) = (aim.with_sliders.finish(), aim.heads_only.finish());
-    let speed = speed.finish(&harmonic);
-    let (reading, hard_reading_notes) = reading.finish(&harmonic);
-    let per_other = |sliders: f64, all: f64| sliders / (all - sliders).max(1.0);
-    let aim_stars = |value: f64| pow(value, 0.63) * 0.02275;
-    let stars = |value: f64| value.sqrt() * 0.0675;
+    fn steps(&self) -> usize {
+        self.steps.list.len()
+    }
 
-    result.aim = aim_stars(aim.value);
-    result.speed = stars(speed.value);
-    result.reading = stars(reading);
-    result.flashlight = flashlight.map(|flashlight| stars(flashlight.finish(field.notes.len())));
-    result.slider_factor = if aim.value > 0.0 { aim_stars(heads.value) / result.aim } else { 1.0 };
-    result.hard_aim_sliders = aim.hard_sliders;
-    result.hard_aim_notes = aim.hard_notes;
-    result.hard_speed_notes = speed.hard_notes;
-    result.hard_reading_notes = hard_reading_notes;
-    result.speed_notes = speed.relevant_notes;
-    result.aim_top_slider_factor = per_other(heads.top_sliders, heads.hard_notes);
-    result.speed_top_slider_factor = per_other(speed.top_sliders, speed.hard_notes);
+    fn step_time(&self, step: usize) -> f64 {
+        self.field.notes[step + 1].time
+    }
 
-    let dark = result.flashlight.map_or(0.0, |stars| 25.0 * (stars * stars));
-    let all = [4.0 * cube(result.aim), harmonic_pp(result.speed), together(harmonic_pp(result.reading), dark)];
-    result.stars = (norm(1.1, &all) * 1.12).cbrt();
+    fn step_end(&self, step: usize) -> f64 {
+        self.field.notes[step + 1].end
+    }
 
-    result.points_per_object = points_per_object(&field);
-    result.classic_factor = old_stars(map, &map.settings) as f64;
-    result.classic_combo_points = count_points(map, &field).combo as f64;
-    result
+    fn add(&mut self, step: usize) {
+        self.skills.add(&self.steps, step);
+    }
+
+    fn now(&self) -> Vec<(Skill, f64)> {
+        let Skills { aim, speed, reading, flashlight } = &self.skills;
+        let mut now = vec![
+            (Skill::Aim, aim.with_sliders.now),
+            (Skill::AimWithoutSliders, aim.heads_only.now),
+            (Skill::Speed, speed.last()),
+            (Skill::Reading, reading.now),
+        ];
+        now.extend(flashlight.as_ref().map(|flashlight| (Skill::Flashlight, flashlight.now)));
+        now
+    }
+
+    fn difficulty(&self, objects: usize) -> crate::Difficulty {
+        crate::Difficulty::Osu(self.skills.clone().finish(self.base, &self.field, objects, self.factor, &self.harmonic))
+    }
 }
 
 impl Difficulty {
@@ -230,9 +318,9 @@ fn half_spins(length: f64) -> (i64, i64) {
 }
 
 /// The points for slider parts and spins that every object brings on average.
-fn points_per_object(field: &Field) -> f64 {
+fn points_per_object(notes: &[Note]) -> f64 {
     let (mut big, mut small, mut spins) = (0, 0, 0.0);
-    for note in &field.notes {
+    for note in notes {
         match &note.shape {
             Shape::Slider(drag) => {
                 big += 2 + drag.repeats;
@@ -247,28 +335,27 @@ fn points_per_object(field: &Field) -> f64 {
             Shape::Circle => {}
         }
     }
-    (f64::from(big) * 30.0 + f64::from(small) * 10.0 + spins) / field.notes.len() as f64
+    (f64::from(big) * 30.0 + f64::from(small) * 10.0 + spins) / notes.len() as f64
 }
 
-/// The points of a perfect play before lazer.
+/// The notes as they are played, with mods and stacks.
 pub(crate) fn notes(map: &Beatmap, mods: &Mods) -> Vec<Note> {
     Field::new(map, mods).notes
 }
 
 /// The points of a perfect play before lazer.
 pub(crate) fn classic(map: &Beatmap, mods: &Mods) -> ClassicScore {
-    count_points(map, &Field::new(map, mods))
+    count_points(&Field::new(map, mods).notes, old_stars(map, &map.settings))
 }
 
-/// Plays the map through and counts the points.
-fn count_points(map: &Beatmap, field: &Field) -> ClassicScore {
-    let factor = old_stars(map, &map.settings);
+/// Plays these notes and counts the points. Those for combo are multiplied with `factor`.
+fn count_points(notes: &[Note], factor: i64) -> ClassicScore {
     let mut tally = Tally::default();
     let hit = |tally: &mut Tally, combo: bool| {
         tally.score.combo += (i64::from(tally.score.max_combo) - 1).max(0) * (300 / 25 * factor);
         tally.plain(300, combo);
     };
-    for note in &field.notes {
+    for note in notes {
         match &note.shape {
             Shape::Circle => hit(&mut tally, true),
             Shape::Slider(drag) => {
