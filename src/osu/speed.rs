@@ -22,11 +22,11 @@
 
 //! How hard it is to tap the notes: how fast they are and how their rhythm changes.
 
-use super::steps::{Step, Steps};
+use super::steps::{Step, Steps, double_tap};
 use crate::{
     math::{add_up, from_bpm, logistic, pow, progress, smooth_bell, to_bpm, within},
     mods::{Mod, Mods},
-    skill::{Fade, Harmonic, count_near},
+    skill::{Fade, Harmonic, Known, count_near},
 };
 
 /// How far back the rhythm still matters.
@@ -44,28 +44,30 @@ pub(super) struct Speed {
     all: Vec<f64>,
     sliders: Vec<f64>,
     islands: Vec<(Island, u32)>,
-    /// The part of the rhythm of every note that only depends on the note itself and the one before.
-    changes: Vec<f64>,
+    /// The last notes that came faster or slower than the one before, one bit for each.
+    uneven: u64,
+    /// The last spinners, one bit for each.
+    spinners: u64,
+    /// How little the same island counts when it comes again.
+    again: Known<64>,
 }
 
 /// Notes in a row with the same distance.
 #[derive(Clone, Copy)]
 struct Island {
-    /// Nothing until the first note is there.
-    gap: Option<i32>,
+    gap: i32,
     notes: i32,
 }
 
 impl Island {
     /// The first note of an island, this many milliseconds after the last one.
     fn new(gap: f64) -> Self {
-        Self { gap: Some((gap as i32).max(25)), notes: 1 }
+        Self { gap: (gap as i32).max(25), notes: 1 }
     }
 
     /// Whether another island is about as fast.
     fn close_to(self, other: Self, allowed: f64) -> bool {
-        let gap = |island: Self| i64::from(island.gap.unwrap_or(i32::MAX));
-        ((gap(self) - gap(other)).abs() as f64) < allowed
+        ((i64::from(self.gap) - i64::from(other.gap)).abs() as f64) < allowed
     }
 }
 
@@ -85,7 +87,7 @@ fn unevenness(ratio: f64) -> f64 {
 }
 
 /// How hard it is to change from the rhythm of `last` to the one of `step`.
-fn change(step: &Step, last: &Step, allowed: f64) -> f64 {
+pub(super) fn change(step: &Step, last: &Step, allowed: f64) -> f64 {
     let (now, before) = (gap(step), gap(last));
     let longer = ratio(before, now);
     let noticed = within(((before - now).abs() - allowed) / allowed, 0.0, 1.0);
@@ -101,28 +103,23 @@ fn change(step: &Step, last: &Step, allowed: f64) -> f64 {
 impl Speed {
     /// Everything about tapping that is the same for the whole map.
     pub fn new(mods: &Mods, steps: &Steps) -> Self {
-        let off = mods.has(Mod::Relax);
-        let count = if off { 0 } else { steps.list.len() };
-        let mut changes = Vec::with_capacity(count);
-        if !off {
-            changes.push(0.0);
-            changes.extend(steps.list.windows(2).map(|pair| change(&pair[1], &pair[0], steps.great * 0.3)));
-        }
         Self {
             fade: Fade::new(0.3),
             now: 0.0,
-            off,
+            off: mods.has(Mod::Relax),
             autopilot: mods.has(Mod::Autopilot),
-            all: Vec::with_capacity(steps.list.len()),
+            all: Vec::with_capacity(steps.count),
             sliders: Vec::new(),
             islands: Vec::new(),
-            changes,
+            uneven: 0,
+            spinners: 0,
+            again: Known::new(),
         }
     }
 
     /// Rates the step at this place of the list.
     pub fn add(&mut self, steps: &Steps, i: usize) {
-        let step = &steps.list[i];
+        let step = &steps.near[i];
         if self.off {
             self.all.push(0.0);
             return;
@@ -151,47 +148,60 @@ impl Speed {
 
     /// How much the last seconds changed their rhythm, 1 if they didn't.
     fn rhythm(&mut self, steps: &Steps, i: usize) -> f64 {
-        let list = &steps.list;
+        let list = &steps.near;
         let step = &list[i];
+        let allowed = steps.great * 0.3;
+        if let [.., older, last] = &list[..i] {
+            self.uneven = self.uneven << 1 | u64::from((gap(older) - gap(last)).abs() >= allowed);
+        }
+        self.spinners = self.spinners << 1 | u64::from(i > 0 && list[i - 1].spinner);
         if step.spinner {
             return 0.0;
         }
         let count = i.min(MEMORY_NOTES);
-        let mut far = 0;
-        while far + 2 < count && step.time - list[i - 1 - far].time < MEMORY {
-            far += 1;
-        }
+        let near = |far: &usize| step.time - list[i - far].time < MEMORY;
+        let all = 1..=count.saturating_sub(2);
+        let far = if steps.sorted { all.rev().find(near).unwrap_or(0) } else { all.take_while(near).count() };
         if far == 0 {
             return 1.0;
         }
 
-        let allowed = steps.great * 0.3;
-        let nothing = Island { gap: None, notes: 1 };
+        let nothing = Island { gap: i32::MAX, notes: 1 };
         let (mut island, mut last_island) = (nothing, nothing);
         self.islands.clear();
         let mut total = 0.0;
         let mut start = 0.0;
         let mut counting = false;
-        let first = i - 1 - far;
-        let mut last = first;
-        let mut older = first - 1;
-        for now in first + 1..i {
+        let mut last = i - 1 - far;
+        let mut older = last - 1;
+        // Notes that keep the rhythm only make their island longer. With a spinner on the way every note is looked at.
+        let any_spinner = self.spinners & ((2 << far) - 1) != 0;
+        let mut waiting = (1_u64 << far) - 1;
+        if !any_spinner {
+            waiting &= self.uneven;
+        }
+        let mut left = far;
+        while waiting != 0 {
+            let back = waiting.ilog2() as usize;
+            waiting ^= 1 << back;
+            let now = i - 1 - back;
             let note = &list[now];
             if note.spinner {
                 continue;
             }
+            if !any_spinner {
+                island.notes += (left - back - 1) as i32;
+                (left, last, older) = (back, now - 1, now - 2);
+            }
             let (gap_now, gap_last) = (gap(note), gap(&list[last]));
             let differs = (gap_last - gap_now).abs();
-            if island.gap.is_none() {
-                island = Island::new(gap_now);
-            }
             if differs < allowed {
                 island.notes += 1;
             }
             let speeds_up = gap_last > gap_now + allowed;
             let mut value = 0.0;
             if counting && differs > allowed || !counting && speeds_up {
-                value = if last + 1 == now { self.changes[now] } else { change(note, &list[last], allowed) };
+                value = if last + 1 == now { note.change } else { change(note, &list[last], allowed) };
             }
             if counting {
                 if differs > allowed {
@@ -218,13 +228,14 @@ impl Speed {
                         }
                         if *seen > 1 {
                             let seen = f64::from(*seen);
-                            let power = logistic(f64::from(island.gap.unwrap_or(i32::MAX)), 58.33, 0.24, 2.75);
-                            value *= (3.0 / seen).min(pow(1.0 / seen, power));
+                            let gap = f64::from(island.gap);
+                            value *=
+                                self.again.get(gap * 64.0 + seen, || (3.0 / seen).min(pow(1.0 / seen, logistic(gap, 58.33, 0.24, 2.75))));
                         }
                     } else {
                         self.islands.push((island, 1));
                     }
-                    let double_tap = if last + 1 == now { list[last].double_tap } else { steps.double_tap(&list[last], note) };
+                    let double_tap = if last + 1 == now { list[last].double_tap } else { double_tap(&list[last], note, steps.great) };
                     value *= 1.0 - double_tap * 0.75;
 
                     let old = (MEMORY - (step.time - note.time)) / MEMORY;
@@ -251,6 +262,9 @@ impl Speed {
             }
             older = last;
             last = now;
+        }
+        if !any_spinner {
+            island.notes += left as i32;
         }
         total *= progress(f64::from(island.notes), 22.0, 3.0);
         (4.0 + total * 0.95).sqrt() / 2.0
