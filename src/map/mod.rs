@@ -402,19 +402,32 @@ impl Beatmap {
     /// more than 100,000 objects or a million slider parts. No map that is meant to be played is like that.
     /// Ask this first if strangers can send you maps.
     pub fn is_extreme(&self) -> bool {
+        // No path is longer than the map asks for, and that is known without drawing any.
+        let at_most = |path: &Path| path.wanted().map_or_else(|| path.length(), |wanted| wanted.max(0.0));
+        self.is_too_much(at_most) && self.is_too_much(Path::length)
+    }
+
+    /// Whether there is too much in the map if its sliders are this long.
+    fn is_too_much(&self, length_of: impl Fn(&Path) -> f64) -> bool {
         const DAY: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
-        let parts = |object: &HitObject| match &object.kind {
-            Kind::Slider(slider) => {
-                let beat = self.timing.beat_at(object.time).length;
-                let ticks = slider.path.length() / (slider.pace * beat / self.settings.tick_rate);
-                f64::from(slider.spans()) * (1.0 + ticks + slider.duration() / f64::from(slider.spans()) / 50.0)
-            }
-            _ => 0.0,
-        };
         let start = self.objects.first().map_or(0.0, |object| object.time);
-        self.objects.len() > 100_000
-            || self.objects.iter().any(|object| (object.end() - start.min(0.0)).abs() > DAY || start.abs() > DAY)
-            || self.objects.iter().map(parts).sum::<f64>() > 1e6
+        let (mut parts, mut too_late) = (0.0, start.abs() > DAY);
+        for object in &self.objects {
+            let duration = match &object.kind {
+                Kind::Circle => 0.0,
+                Kind::Slider(slider) => {
+                    let (length, spans) = (length_of(&slider.path), f64::from(slider.spans()));
+                    let beat = self.timing.beat_at(object.time).length;
+                    let ticks = length / (slider.pace * beat / self.settings.tick_rate);
+                    let duration = spans * length / slider.pace;
+                    parts += spans * (1.0 + ticks + duration / spans / 50.0);
+                    duration
+                }
+                Kind::Spinner(length) | Kind::Hold(length) => *length,
+            };
+            too_late |= (object.time + duration - start.min(0.0)).abs() > DAY;
+        }
+        too_late || self.objects.len() > 100_000 || parts > 1e6
     }
 
     /// How many circles, sliders, and spinners or long notes there are.
