@@ -145,6 +145,30 @@ fn short_maps_have_little_to_show() {
 }
 
 #[test]
+fn looking_at_sliders_changes_nothing() {
+    for mode in Mode::ALL {
+        for letters in ["", "HR"] {
+            let mods = Mods::parse(letters, Mode::Osu).unwrap();
+            let map = map(Mode::Osu, 150);
+            let before = map.difficulty(mode, &mods).unwrap();
+            // From now on the map knows the lines of its sliders.
+            assert!(map.objects.iter().all(|object| object.end() >= object.time));
+            assert_eq!(map.difficulty(mode, &mods).unwrap(), before);
+        }
+    }
+}
+
+#[test]
+fn notes_can_be_out_of_order() {
+    let mut map = map(Mode::Osu, 150);
+    map.objects.reverse();
+    for mode in Mode::ALL {
+        let whole = map.difficulty(mode, &Mods::none()).unwrap();
+        assert_eq!(whole.max_combo(), map.gradual(mode, &Mods::none()).unwrap().last().unwrap().difficulty.max_combo());
+    }
+}
+
+#[test]
 fn what_cannot_be_rated_says_why() {
     let map = map(Mode::Taiko, 20);
     assert_eq!(map.gradual(Mode::Osu, &Mods::none()).unwrap_err(), Error::WrongMode);
