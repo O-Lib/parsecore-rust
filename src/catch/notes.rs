@@ -63,6 +63,8 @@ pub(super) struct Sky {
     pub catches: Vec<Catch>,
     /// Everything, in the order of the map.
     pub all: Vec<What>,
+    /// When every object of the map is over, and how much has fallen until then.
+    pub objects: Vec<(f64, usize)>,
 }
 
 /// How wide the plate is.
@@ -73,11 +75,13 @@ pub(super) fn plate(cs: f32) -> f32 {
 impl Sky {
     /// Turns the objects of a map into fruits. `cs` is the circle size with mods.
     pub fn new(map: &Beatmap, mods: &Mods, cs: f32) -> Self {
-        let mut sky = Self { catches: Vec::with_capacity(map.objects.len()), all: Vec::with_capacity(map.objects.len()) };
+        let count = map.objects.len();
+        let mut sky = Self { catches: Vec::with_capacity(count), all: Vec::with_capacity(count), objects: Vec::with_capacity(count) };
         let mut dice = Dice::new(1337);
         let mut shaker = Shaker { last: None };
         let shake = mods.has(Mod::HardRock) || mods.hard_rock_offsets;
         for object in &map.objects {
+            let mut over = object.end();
             match &object.kind {
                 Kind::Circle => {
                     let x = if shake { object.at.x + shaker.shake(object, &mut dice) } else { object.at.x };
@@ -87,7 +91,7 @@ impl Sky {
                     let end = slider.path.nodes().last().map_or(0.0, |node| node.at.x);
                     shaker.last = Some((object.at.x + end, object.time));
                     let before = sky.all.len();
-                    sky.stream(map, object, slider);
+                    over = sky.stream(map, object, slider);
                     for what in &sky.all[before..] {
                         if *what != What::Fruit {
                             dice.whole();
@@ -101,6 +105,7 @@ impl Sky {
                     }
                 }
             }
+            sky.objects.push((over, sky.all.len()));
         }
         sky.catches.sort_by(|a, b| a.time.total_cmp(&b.time));
         sky.find_hyper_dashes(f64::from(plate(cs) / 2.0) / f64::from(EDGE));
@@ -120,8 +125,9 @@ impl Sky {
         }
     }
 
-    /// A slider is fruits at its ends, droplets for the ticks and tiny droplets wherever there is a gap.
-    fn stream(&mut self, map: &Beatmap, object: &HitObject, slider: &Slider) {
+    /// A slider is fruits at its ends, droplets for the ticks and tiny droplets wherever there is a gap. Returns when it
+    /// is over.
+    fn stream(&mut self, map: &Beatmap, object: &HitObject, slider: &Slider) -> f64 {
         let beat = map.timing.beat_at(object.time).length;
         let pace = 100.0 * map.settings.slider_speed / slowed_beat(slider, beat, 1000.0);
         let old = if map.format < 8 { 1.0 / slider.velocity } else { 1.0 };
@@ -148,6 +154,7 @@ impl Sky {
             self.fill(&mut last, time);
             self.add(What::Fruit, time, start + slider.path.at(if back { 0.0 } else { 1.0 }).x);
         }
+        object.time + f64::from(spans) * length / pace
     }
 
     /// Fills a gap in a slider with tiny droplets, if it is longer than 80 milliseconds.
