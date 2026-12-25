@@ -26,7 +26,7 @@ use super::steps::{Step, Steps};
 use crate::{
     math::{add_up, from_bpm, logistic, pow, progress, smooth_bell, to_bpm, within},
     mods::{Mod, Mods},
-    skill::{Fade, Harmonic, count_near},
+    skill::{Fade, Harmonic, Kept, count_near},
 };
 
 /// How far back the rhythm still matters.
@@ -37,7 +37,10 @@ const MEMORY_NOTES: usize = 32;
 /// How hard it is to tap in time.
 pub(super) struct Speed {
     fade: Fade,
-    now: f64,
+    /// What is left of the stamina. It lasts long, but a real break brings all of it back.
+    rest: Kept,
+    burst: f64,
+    stamina: f64,
     off: bool,
     autopilot: bool,
     all: Vec<f64>,
@@ -80,7 +83,7 @@ fn ratio(a: f64, b: f64) -> f64 {
 
 /// Rhythms are easy if one gap is a multiple of the other.
 fn unevenness(ratio: f64) -> f64 {
-    1.0 + 26.0 * smooth_bell(ratio - ratio.trunc()).min(0.5)
+    1.0 + 20.0 * smooth_bell(ratio - ratio.trunc()).min(0.5)
 }
 
 /// How hard it is to change from the rhythm of `last` to the one of `step`.
@@ -88,13 +91,13 @@ fn change(step: &Step, last: &Step, allowed: f64) -> f64 {
     let (now, before) = (gap(step), gap(last));
     let longer = ratio(before, now);
     let noticed = within(((before - now).abs() - allowed) / allowed, 0.0, 1.0);
-    let change = unevenness(longer) * noticed * within(2.0 - longer / 8.0, 0.0, 1.0);
-    if !last.slider {
-        return change;
+    let mut change = unevenness(longer);
+    if last.slider {
+        let lazy = unevenness(ratio(step.gap_from_lazy_end, now));
+        let real = unevenness(ratio(step.gap_from_end, now));
+        change = lazy.min(real).min(change);
     }
-    let lazy = unevenness(ratio(step.gap_from_lazy_end, now));
-    let real = unevenness(ratio(step.gap_from_end, now));
-    lazy.min(real).min(change)
+    change * (noticed * within(2.0 - longer / 8.0, 0.0, 1.0))
 }
 
 impl Speed {
@@ -109,7 +112,9 @@ impl Speed {
         }
         Self {
             fade: Fade::new(0.3),
-            now: 0.0,
+            rest: Kept::new(),
+            burst: 0.0,
+            stamina: 0.0,
             off,
             autopilot: mods.has(Mod::Autopilot),
             all: Vec::with_capacity(steps.list.len()),
@@ -126,22 +131,22 @@ impl Speed {
             self.all.push(0.0);
             return;
         }
-        let left = self.fade.after(step.gap);
-        let mut value = 0.0;
-        if !step.spinner {
-            let gap = step.gap / within(step.gap / steps.great / 0.93, 0.92, 1.0);
-            let mut fast = 0.0;
-            if to_bpm(gap, 4.0) > 200.0 {
-                let faster = (from_bpm(200.0, 4.0) - gap) / 40.0;
-                fast = 0.75 * (faster * faster);
-            }
-            value = (1.0 + fast) * 1000.0 / gap * (1.0 / (1.0 - left)) * (1.0 - step.double_tap);
+        // Two notes that can be hit with one double tap are more like a single one.
+        let double = i.checked_sub(1).map_or(0.0, |last| steps.list[last].gap * step.double_tap);
+        let mut fast = 0.0;
+        let gap = step.gap + double * 0.4;
+        if to_bpm(gap, 4.0) > 200.0 {
+            fast = pow((from_bpm(200.0, 4.0) - gap) / 44.0, 2.1);
         }
+        let mut burst = (1.0 + fast) * 1000.0 / gap;
+        let mut stamina = if step.spinner { 0.0 } else { 1000.0 / (step.gap + double) };
         if self.autopilot {
-            value *= 0.5;
+            burst *= 0.5;
+            stamina *= 0.5;
         }
-        self.now = self.now * left + value * (1.0 - left) * 1.16;
-        let total = self.now * self.rhythm(steps, i);
+        self.burst = self.burst * self.fade.after(step.gap) + burst * 0.985;
+        self.stamina = self.stamina * self.rest.get(step.gap, |gap| pow(0.1, pow(gap / 1000.0, 2.5) * 2.75)) + stamina * 0.043;
+        let total = self.burst * self.rhythm(steps, i) + self.stamina;
         if step.slider {
             self.sliders.push(total);
         }
@@ -221,7 +226,7 @@ impl Speed {
                     } else {
                         self.islands.push((island, 1));
                     }
-                    let double_tap = if last + 1 == now { list[last].double_tap } else { steps.double_tap(&list[last], note) };
+                    let double_tap = if last + 1 == now { note.double_tap } else { steps.double_tap(note, &list[last]) };
                     value *= 1.0 - double_tap * 0.75;
 
                     let old = (MEMORY - (step.time - note.time)) / MEMORY;
@@ -250,7 +255,7 @@ impl Speed {
             last = now;
         }
         total *= progress(f64::from(island.notes), 22.0, 3.0);
-        (4.0 + total * 0.95).sqrt() / 2.0
+        (4.0 + total * 1.5).sqrt() / 2.0
     }
 
     /// The sum of all notes, and how many of them matter.
