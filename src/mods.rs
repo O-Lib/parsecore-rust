@@ -474,11 +474,11 @@ impl Mods {
 
     /// How fast a map counts as that begins and ends at these times. osu! asks for the speed at 0:00, and Wind Up is
     /// on its way already if the first note is earlier.
-    pub(crate) fn rate_between(&self, first: f64, last: f64) -> f64 {
+    pub(crate) fn rate_between(&self, first: f64, last: impl FnOnce() -> f64) -> f64 {
         if first >= 0.0 || !(self.has(Mod::WindUp) || self.has(Mod::WindDown)) {
             return self.rate;
         }
-        let way = -first / (first + 0.75 * (last - first) - first).max(1.0);
+        let way = -first / (first + 0.75 * (last() - first) - first).max(1.0);
         let rate = self.rate + (self.last_rate - self.rate) * within(way, 0.0, 1.0);
         (rate * 100.0).round_ties_even() / 100.0
     }

@@ -22,11 +22,14 @@
 
 //! What falls from the sky, also in maps that were made for osu!.
 
+use std::mem::take;
+
 use crate::{
     map::{Beatmap, HitObject, Kind, Slider},
     math::{Dice, within},
     mods::{Mod, Mods},
     osu::{circle_scale, slowed_beat},
+    path::{Paper, Style},
     slider::Ride,
 };
 
@@ -63,6 +66,15 @@ pub(super) struct Sky {
     pub catches: Vec<Catch>,
     /// Everything, in the order of the map.
     pub all: Vec<What>,
+    /// When every object of the map is over, and how much has fallen until then.
+    pub objects: Vec<(f64, usize)>,
+}
+
+/// What every slider needs again.
+#[derive(Default)]
+struct Room {
+    paper: Paper,
+    ticks: Vec<f64>,
 }
 
 /// How wide the plate is.
@@ -73,36 +85,54 @@ pub(super) fn plate(cs: f32) -> f32 {
 impl Sky {
     /// Turns the objects of a map into fruits. `cs` is the circle size with mods.
     pub fn new(map: &Beatmap, mods: &Mods, cs: f32) -> Self {
-        let mut sky = Self { catches: Vec::with_capacity(map.objects.len()), all: Vec::with_capacity(map.objects.len()) };
+        let count = map.objects.len();
+        // Asking for the right amount of memory at once needs less than growing. It is only a guess, so it has a limit.
+        let parts = |object: &HitObject| match &object.kind {
+            Kind::Slider(slider) => {
+                let ticks =
+                    slider.path.wanted().unwrap_or(0.0) / slider.velocity * map.settings.tick_rate / (100.0 * map.settings.slider_speed);
+                1 + slider.spans() as usize * (1 + ticks.min(100.0) as usize)
+            }
+            _ => 1,
+        };
+        let room = map.objects.iter().map(parts).sum::<usize>().min(count * 4);
+        let mut sky = Self { catches: Vec::with_capacity(room), all: Vec::with_capacity(room), objects: Vec::with_capacity(count) };
         let mut dice = Dice::new(1337);
         let mut shaker = Shaker { last: None };
+        let mut room = Room::default();
         let shake = mods.has(Mod::HardRock) || mods.hard_rock_offsets;
         for object in &map.objects {
-            match &object.kind {
+            let over = match &object.kind {
                 Kind::Circle => {
                     let x = if shake { object.at.x + shaker.shake(object, &mut dice) } else { object.at.x };
                     sky.add(What::Fruit, object.time, x);
+                    object.time
                 }
                 Kind::Slider(slider) => {
                     let end = slider.path.nodes().last().map_or(0.0, |node| node.at.x);
                     shaker.last = Some((object.at.x + end, object.time));
                     let before = sky.all.len();
-                    sky.stream(map, object, slider);
+                    let over = sky.stream(map, object, slider, &mut room);
                     for what in &sky.all[before..] {
                         if *what != What::Fruit {
                             dice.whole();
                         }
                     }
+                    over
                 }
                 Kind::Spinner(length) | Kind::Hold(length) => {
                     for _ in 0..bananas(object.time, *length) {
                         sky.all.push(What::Banana);
                         (0..4).for_each(|_| _ = dice.whole());
                     }
+                    object.end()
                 }
-            }
+            };
+            sky.objects.push((over, sky.all.len()));
         }
-        sky.catches.sort_by(|a, b| a.time.total_cmp(&b.time));
+        if !sky.catches.is_sorted_by(|a, b| a.time.total_cmp(&b.time).is_le()) {
+            sky.catches.sort_by(|a, b| a.time.total_cmp(&b.time));
+        }
         sky.find_hyper_dashes(f64::from(plate(cs) / 2.0) / f64::from(EDGE));
         if mods.has(Mod::Mirror) {
             for catch in &mut sky.catches {
@@ -120,15 +150,18 @@ impl Sky {
         }
     }
 
-    /// A slider is fruits at its ends, droplets for the ticks and tiny droplets wherever there is a gap.
-    fn stream(&mut self, map: &Beatmap, object: &HitObject, slider: &Slider) {
+    /// A slider is fruits at its ends, droplets for the ticks and tiny droplets wherever there is a gap. Returns when it
+    /// is over.
+    fn stream(&mut self, map: &Beatmap, object: &HitObject, slider: &Slider, room: &mut Room) -> f64 {
         let beat = map.timing.beat_at(object.time).length;
         let pace = 100.0 * map.settings.slider_speed / slowed_beat(slider, beat, 1000.0);
         let old = if map.format < 8 { 1.0 / slider.velocity } else { 1.0 };
         let spans = slider.spans();
-        let length = slider.path.length();
+        let line = slider.path.draw(Style::default(), &mut room.paper);
+        let length = line.length();
         let span = f64::from(spans) * length / pace / f64::from(spans);
-        let ride = Ride::new(object.time, span, pace, pace * beat / map.settings.tick_rate * old, length, spans);
+        let tick_distance = pace * beat / map.settings.tick_rate * old;
+        let ride = Ride::new(object.time, span, pace, tick_distance, length, spans, take(&mut room.ticks));
         let start = object.at.x.clamp(0.0, WIDTH);
         let mut last = object.time;
         self.add(What::Fruit, object.time, start);
@@ -138,7 +171,7 @@ impl Sky {
                 let time = ride.tick_time(turn, index);
                 self.fill(&mut last, time);
                 let part = if back { ride.ticks[ride.ticks.len() - 1 - index] } else { ride.ticks[index] };
-                self.add(What::Droplet, time, start + slider.path.at(part).x);
+                self.add(What::Droplet, time, start + line.at(part).x);
             }
             let mut time = ride.span_start(turn) + ride.span;
             if turn + 1 == spans {
@@ -146,8 +179,10 @@ impl Sky {
                 time = object.time + f64::from(spans) * ride.span;
             }
             self.fill(&mut last, time);
-            self.add(What::Fruit, time, start + slider.path.at(if back { 0.0 } else { 1.0 }).x);
+            self.add(What::Fruit, time, start + line.at(if back { 0.0 } else { 1.0 }).x);
         }
+        room.ticks = ride.ticks;
+        object.time + f64::from(spans) * length / pace
     }
 
     /// Fills a gap in a slider with tiny droplets, if it is longer than 80 milliseconds.

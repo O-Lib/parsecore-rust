@@ -20,17 +20,16 @@ modes: osu!, taiko, catch and mania, including converts and the full mod system.
 
 The values are **bit for bit identical** to the ones the game awards. The library can do what
 [ParseCore for Python](https://github.com/O-Lib/parsecore) and
-[ParseCore-JS](https://github.com/O-Lib/parsecore-js) can do, but has its own design with one type for a map and one
-call for the stars.
+[ParseCore-JS](https://github.com/O-Lib/parsecore-js) can do, but we designed it from scratch: a map is one type, and you
+get its stars with one call.
 
 ### Features
 
-* Read a map, pick the mods and get the stars with one call.
-* Use all four modes, also for maps that were made for osu!, with all mods and their settings.
-* Rate old and new scores. For scores from before lazer, ParseCore uses the points to work out how often the combo
-  broke.
-* It has about 6,200 lines of code, no dependencies and no `unsafe`. Most maps take about a millisecond.
-* It skips broken lines in a file and can recognise maps that are built to keep a server busy.
+* Get stars and pp in all four modes, with every mod and its settings. osu! maps work in the other modes too.
+* Show pp while someone is playing, or draw a graph of how hard a map is.
+* Rate old and new scores. For scores from before lazer, ParseCore works out from the points how often the combo broke.
+* Read files with broken lines, and spot maps that are built to keep a server busy.
+* Most maps take about a millisecond. ParseCore is about 6,900 lines of code, with no dependencies and no `unsafe`.
 
 ### Installation
 
@@ -40,7 +39,7 @@ ParseCore needs Rust 1.88 or newer.
 cargo add parsecore
 ```
 
-Until the first release is on crates.io, or if you want the newest version:
+Until the first release is on crates.io, or if you want the newest version, install it from GitHub:
 
 ```bash
 cargo add --git https://github.com/O-Lib/parsecore-rust
@@ -73,7 +72,50 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 To try it without writing code, run `cargo run --release --example pp -- map.osu HDDT`.
 
-For another mode, pass a different `Mode`. You can keep the difficulty and use it for as many scores as you like.
+For another mode, pass a different `Mode`. You only need to work out the difficulty once, then you can rate as many
+scores with it as you like.
+
+#### Live pp
+
+To show pp while someone is still playing, use `gradual`. It rates the map one object at a time:
+
+```rust,no_run
+use parsecore::{Beatmap, Mode, Mods, Score};
+
+fn show(map: &Beatmap, hits_so_far: &Score) -> Result<(), parsecore::Error> {
+    let mut gradual = map.gradual(Mode::Osu, &Mods::none())?;
+    if let Some(first) = gradual.next() {
+        println!("{} stars after the first object", first.difficulty.stars());
+    }
+    // Skip 99 objects and go straight to the 101st.
+    if let Some(moment) = gradual.nth(99) {
+        println!("{} pp at {} ms", moment.difficulty.pp(hits_so_far), moment.time);
+    }
+    Ok(())
+}
+```
+
+Every moment you ask for adds up the whole map so far, which takes time. If you don't need the values after every object,
+skip some with `nth`.
+
+#### Graphs
+
+`strains` gives you the difficulty of every note, separately for aim, speed and the other skills. Call `bars` with the
+number of bars you want to draw:
+
+```rust,no_run
+use parsecore::{Beatmap, Mode, Mods};
+
+fn draw(map: &Beatmap) -> Result<(), parsecore::Error> {
+    let strains = map.strains(Mode::Osu, &Mods::none())?;
+    for (skill, heights) in strains.bars(100).skills {
+        println!("{skill:?}: {heights:?}");
+    }
+    Ok(())
+}
+```
+
+The skills use different scales, so you can't compare an aim bar with a speed bar.
 
 #### All the details
 
@@ -138,23 +180,23 @@ We compared every value with the game itself, osu! 2026.1204.0, without any roun
 | | Compared | Different |
 |---|---|---|
 | stars, their parts, pp and its parts: 254 real maps and many random ones, with all kinds of mods | 141,291 values | 0 |
+| stars and pp partway through a map, and the strain of every note: made-up maps with all kinds of mods | over 14 million values | 0 |
 | scores from before lazer: points, bonus and multipliers | 2,564 maps with mods | 0 |
 | notes in every mode, and hit windows | 1,962 maps with mods | 0 |
 | maps that were read, written and read again | 254 real maps | 0 |
 
-We also broke another 238,143 maps on purpose, and none of them made ParseCore panic or hang. `cargo test` runs a smaller
-part of all this on made-up maps, because real ones belong to their mappers.
+We also broke another 238,143 maps on purpose, and none of them made ParseCore panic or hang. `cargo test` checks a
+smaller part of all this. It uses made-up maps, because the real ones belong to their mappers.
 
 `pow`, `sin` and similar functions come from the operating system. Linux and macOS round a few of them differently than
 Windows, so the last digits can differ there, in the game as well as in ParseCore.
 
-You get the same values no matter how you build the library. Compilers like to swap `0.125^x` for a faster formula that
-rounds differently, so ParseCore stops them from doing that.
+The values don't depend on how you build the library. Compilers like to swap `0.125^x` for a faster formula that rounds
+differently, so ParseCore stops them from doing that.
 
 ### Speed
 
-This is how it compares with our first Rust version. The times are averages of 162 to 240 real maps and include reading
-the file:
+These are averages over 162 to 240 real maps, compared with our first Rust version. The times include reading the file:
 
 | | Before | Now | | Memory before | Memory now |
 |---|---|---|---|---|---|
@@ -164,7 +206,7 @@ the file:
 | catch | 3.96 ms | 0.40 ms | 10x | 8.6 MB | 1.0 MB |
 | mania | 15.04 ms | 0.93 ms | 16x | 43.5 MB | 3.6 MB |
 
-The memory columns show the most that one map needed. To measure a made-up map on your machine, run `cargo bench`.
+Memory is the most that any one map needed. Run `cargo bench` to measure a made-up map on your own machine.
 
 ### Coming from Python or JS
 
@@ -180,7 +222,7 @@ The memory columns show the most that one map needed. To measure a made-up map o
 ### What it doesn't do
 
 ParseCore doesn't handle gameplay, skins or anything online, and it only keeps storyboards as text. The mods Random and
-Target Practice return an error, because they change the map by chance.
+Target Practice return an error, because they change the map at random.
 
 ### Contributing
 

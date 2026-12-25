@@ -187,6 +187,15 @@ pub(crate) fn logistic_exp(exponent: f64, most: f64) -> f64 {
     most / (1.0 + exponent.exp())
 }
 
+/// The nearest whole number, or the even one if two are equally near. It does the same as `round_ties_even`, but that one
+/// is slow on processors without an instruction for it.
+#[inline]
+pub(crate) fn round(x: f64) -> f64 {
+    /// From here on there are no digits left behind the point.
+    const WHOLE: f64 = 6_755_399_441_055_744.0;
+    if x.abs() < WHOLE / 4.0 { (x + WHOLE) - WHOLE } else { x.round_ties_even() }
+}
+
 /// The third power, multiplied out.
 pub(crate) fn cube(x: f64) -> f64 {
     x * x * x

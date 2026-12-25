@@ -26,8 +26,9 @@ mod notes;
 
 use crate::{
     classic::{ClassicScore, multiplier},
+    gradual::{self, Skill},
     map::{Beatmap, Mode, Settings},
-    math::{between, logistic, pow},
+    math::{between, logistic, pow, round},
     mods::{Mod, Mods},
     score::{Hits, Score},
     skill::{Fade, Sections, weigh},
@@ -97,38 +98,125 @@ pub(crate) fn notes(map: &Beatmap, mods: &Mods) -> (u32, Vec<Note>) {
 
 /// Works out how hard a map is.
 pub(crate) fn difficulty(map: &Beatmap, mods: &Mods) -> Difficulty {
-    let mut board = Board::new(map, mods);
-    let holds = board.notes.iter().filter(|note| note.held).count() as u32;
-    let mut result = Difficulty {
-        mods: *mods,
-        settings: mods.apply(map.settings, Mode::Mania),
-        convert: map.mode != Mode::Mania,
-        stars: 0.0,
-        max_combo: board.notes.iter().map(|note| 1 + ((note.end - note.time) / 100.0) as u32).sum(),
-        keys: board.keys as u32,
-        notes: board.notes.len() as u32 - holds,
-        holds,
-    };
-    if let Some(first) = board.notes.first() {
-        let rate = mods.rate_between(first.time, board.notes.iter().map(|note| note.end).fold(f64::MIN, f64::max));
-        old_sort(&mut board.notes);
-        result.stars = strain(&board, rate) * 0.018;
+    let mut course = Course::new(map, mods);
+    for pair in course.sorted.windows(2) {
+        course.strain.add(&pair[0], &pair[1]);
     }
-    result
+    course.strain.finish(count(course.base, &course.notes))
 }
 
-/// How hard it is to press all these keys, all in all.
-fn strain(board: &Board, rate: f64) -> f64 {
-    let (mut own_fade, mut fade) = (Fade::new(0.125), Fade::new(0.3));
-    let mut sections = Sections::new(400.0);
-    // The start and end of the last note of every column.
-    let mut before: Vec<Option<(f64, f64)>> = vec![None; board.keys as usize];
-    let mut own = vec![0.0; board.keys as usize];
-    let (mut highest, mut all, mut now) = (0.0_f64, 1.0, 0.0);
-    for pair in board.notes.windows(2) {
-        let (last_start, start, end) = (pair[0].time / rate, pair[1].time / rate, pair[1].end / rate);
-        let delta = (pair[1].time - pair[0].time) / rate;
-        sections.go_to(start, |time| highest * own_fade.after(time - last_start) + all * fade.after(time - last_start));
+/// Counts the notes.
+fn count(base: Difficulty, notes: &[Note]) -> Difficulty {
+    let holds = notes.iter().filter(|note| note.held).count() as u32;
+    let max_combo = notes.iter().map(|note| 1 + ((note.end - note.time) / 100.0) as u32).sum();
+    Difficulty { max_combo, notes: notes.len() as u32 - holds, holds, ..base }
+}
+
+/// A map while it is rated.
+pub(crate) struct Course {
+    /// What is known without looking at the notes.
+    base: Difficulty,
+    notes: Vec<Note>,
+    /// The notes in the order in which they are rated.
+    sorted: Vec<Note>,
+    strain: Strain,
+}
+
+impl Course {
+    /// The map before its first step.
+    pub fn new(map: &Beatmap, mods: &Mods) -> Self {
+        let board = Board::new(map, mods);
+        let base = Difficulty {
+            mods: *mods,
+            settings: mods.apply(map.settings, Mode::Mania),
+            convert: map.mode != Mode::Mania,
+            stars: 0.0,
+            max_combo: 0,
+            keys: board.keys as u32,
+            notes: 0,
+            holds: 0,
+        };
+        let first = board.notes.first().map_or(0.0, |first| first.time);
+        let rate = mods.rate_between(first, || board.notes.iter().map(|note| note.end).fold(f64::MIN, f64::max));
+        let mut sorted = board.notes.clone();
+        old_sort(&mut sorted);
+        Self { base, notes: board.notes, sorted, strain: Strain::new(board.keys as usize, rate) }
+    }
+}
+
+impl gradual::Course for Course {
+    fn objects(&self) -> usize {
+        self.notes.len()
+    }
+
+    fn object_end(&self, object: usize) -> f64 {
+        self.notes[object].end
+    }
+
+    fn steps(&self) -> usize {
+        self.sorted.len().saturating_sub(1)
+    }
+
+    fn step_time(&self, step: usize) -> f64 {
+        self.sorted[step + 1].time
+    }
+
+    fn step_end(&self, step: usize) -> f64 {
+        self.sorted[step + 1].end
+    }
+
+    fn add(&mut self, step: usize) {
+        self.strain.add(&self.sorted[step], &self.sorted[step + 1]);
+    }
+
+    fn now(&self) -> Vec<(Skill, f64)> {
+        vec![(Skill::Keys, self.strain.now)]
+    }
+
+    fn difficulty(&self, objects: usize) -> crate::Difficulty {
+        crate::Difficulty::Mania(self.strain.clone().finish(count(self.base, &self.notes[..objects])))
+    }
+}
+
+/// How hard it is to press all these keys.
+#[derive(Clone)]
+struct Strain {
+    rate: f64,
+    own_fade: Fade,
+    fade: Fade,
+    sections: Sections,
+    /// The start and end of the last note of every column.
+    before: Vec<Option<(f64, f64)>>,
+    /// The strain of every column.
+    own: Vec<f64>,
+    highest: f64,
+    all: f64,
+    now: f64,
+}
+
+impl Strain {
+    /// No strain yet.
+    fn new(keys: usize, rate: f64) -> Self {
+        Self {
+            rate,
+            own_fade: Fade::new(0.125),
+            fade: Fade::new(0.3),
+            sections: Sections::new(400.0),
+            before: vec![None; keys],
+            own: vec![0.0; keys],
+            highest: 0.0,
+            all: 1.0,
+            now: 0.0,
+        }
+    }
+
+    /// Goes from one note to the next.
+    fn add(&mut self, last: &Note, note: &Note) {
+        let (last_start, start, end) = (last.time / self.rate, note.time / self.rate, note.end / self.rate);
+        let delta = (note.time - last.time) / self.rate;
+        let Self { own_fade, fade, before, own, .. } = self;
+        let (highest, all) = (self.highest, self.all);
+        self.sections.go_to(start, |time| highest * own_fade.after(time - last_start) + all * fade.after(time - last_start));
 
         let (mut held, mut crossed, mut closest) = (1.0, false, (end - start).abs());
         for (from, to) in before.iter().flatten() {
@@ -139,22 +227,26 @@ fn strain(board: &Board, rate: f64) -> f64 {
             crossed |= earlier && to - 1.0 > start && end - 1.0 > *to;
             closest = closest.min((end - to).abs());
         }
-        let column = pair[1].column as usize;
+        let column = note.column as usize;
         let since = before[column].map_or(start, |(from, _)| start - from);
         own[column] = own[column] * own_fade.after(since) + 2.0 * held;
-        highest = if delta <= 1.0 { highest.max(own[column]) } else { own[column] };
+        self.highest = if delta <= 1.0 { highest.max(own[column]) } else { own[column] };
         let release = if crossed { logistic(closest, 30.0, 0.27, 1.0) } else { 0.0 };
-        all = all * fade.after(delta) + (1.0 + release) * held;
-        now += highest + all - now;
-        sections.add(now);
+        self.all = all * fade.after(delta) + (1.0 + release) * held;
+        self.now += self.highest + self.all - self.now;
+        self.sections.add(self.now);
         before[column] = Some((start, end));
     }
-    weigh(sections.finish(), 0.9)
+
+    /// Adds everything up.
+    fn finish(self, base: Difficulty) -> Difficulty {
+        Difficulty { stars: weigh(self.sections.finish(), 0.9) * 0.018, ..base }
+    }
 }
 
 /// Sorts by whole milliseconds. Notes at the same time end up in the order that the first .NET would leave them in.
 fn old_sort(mut notes: &mut [Note]) {
-    let time = |note: &Note| note.time.round_ties_even();
+    let time = |note: &Note| round(note.time);
     while notes.len() > 1 {
         let last = notes.len() - 1;
         let middle = last / 2;

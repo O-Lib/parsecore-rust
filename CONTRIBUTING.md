@@ -32,6 +32,7 @@ src/
   classic.rs   points from before lazer
   math.rs      everything that has to round like the game
   result.rs    one type for all modes
+  gradual.rs   live pp and strain graphs
 tests/
   made_up/     makes maps, so that no real one has to be here
   values/      what the game says about them
@@ -39,6 +40,7 @@ tests/
   maps.rs      reading and writing
   mods.rs, modes.rs, scores.rs
   safety.rs    broken files on purpose
+  gradual.rs   live pp and strain graphs
 examples/      a small command for the stars of a map
 benches/       how fast it is: `cargo bench`
 ```
