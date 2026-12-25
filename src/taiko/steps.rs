@@ -30,7 +30,10 @@ use std::{
     ops::Range,
 };
 
-use super::notes::{Drum, Track};
+use super::{
+    AT_ONCE,
+    notes::{Drum, Track},
+};
 use crate::{
     map::Beatmap,
     math::{bell, logistic, logistic_exp, pow, progress},
@@ -76,13 +79,18 @@ pub(super) fn steps(track: &Track, map: &Beatmap, slider_speed: f64, rate: f64, 
         if step.hit {
             let time = step.time * rate;
             let scroll = slider_speed * track.effect_at(time).scroll * rate;
-            step.reading = reading(60000.0 / map.timing.beat_at(time).length * scroll, step.delta);
+            step.reading = 60000.0 / map.timing.beat_at(time).length * scroll;
         }
         steps.push(step);
     }
     let hits: Vec<usize> = (0..steps.len()).filter(|i| steps[*i].hit).collect();
     colours(&mut steps, &hits);
     rhythms(&mut steps, &hits, great);
+    steps.chunks_mut(AT_ONCE).for_each(readings);
+    // A rhythm is only hard if there is something to do.
+    for step in &mut steps {
+        step.rhythm *= logistic(step.stamina - 0.5, 1.0 / 15.0, 50.0, 1.0);
+    }
     steps
 }
 
@@ -93,12 +101,18 @@ fn usual_ratio(ratio: f64) -> f64 {
     USUAL.into_iter().fold(1.0, |best, one| if (one - ratio).abs() < (best - ratio).abs() { one } else { best })
 }
 
-/// Fast scrolling is hard to read, a bit less if there are many notes.
-fn reading(bpm: f64, delta: f64) -> f64 {
-    let bpm = bpm.max(1.0);
-    let quick = 0.5 * logistic(bpm, 420.0, 1.0 / (120.0 / 10.0), 1.0);
-    let dense = logistic(21000.0 / bpm / delta.max(1.0), 0.925, 15.0, 1.0);
-    quick + (1.0 - 0.33 * dense) * logistic(bpm, 560.0 + 8.0 * dense, (1.0 + 0.5 * dense) / (160.0 / 10.0), 1.0)
+/// Fast scrolling is hard to read, a bit less if there are many notes. Turns the tempo in `reading` into how hard it is, for
+/// at most [`AT_ONCE`] steps.
+fn readings(steps: &mut [Step]) {
+    let mut dense = [0.0; AT_ONCE];
+    for (dense, step) in dense.iter_mut().zip(&*steps).filter(|(_, step)| step.hit) {
+        *dense = logistic(21000.0 / step.reading.max(1.0) / step.delta.max(1.0), 0.925, 15.0, 1.0);
+    }
+    for (dense, step) in dense.into_iter().zip(steps).filter(|(_, step)| step.hit) {
+        let bpm = step.reading.max(1.0);
+        let quick = 0.5 * logistic(bpm, 420.0, 1.0 / (120.0 / 10.0), 1.0);
+        step.reading = quick + (1.0 - 0.33 * dense) * logistic(bpm, 560.0 + 8.0 * dense, (1.0 + 0.5 * dense) / (160.0 / 10.0), 1.0);
+    }
 }
 
 /// Notes of one colour in a row. A drum roll or swell starts a new one.
