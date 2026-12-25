@@ -23,7 +23,10 @@
 //! The way from one note to the next, and everything about it that more than one skill asks for.
 
 use super::notes::{Field, Note, RADIUS, Shape};
-use crate::math::{Point, cube, pow, progress, smooth, smoother};
+use crate::{
+    math::{Point, cube, pow, progress, smooth, smoother},
+    skill::Known,
+};
 
 /// How wide a circle is, in the measure of all distances.
 pub(super) const DIAMETER: f64 = RADIUS * 2.0;
@@ -136,14 +139,11 @@ impl Steps {
 
     /// Works out once what more than one skill asks for.
     fn prepare(&mut self) {
-        let mut slow_gap = (NONE, 0.0);
+        let mut slow_gaps = Known::new();
         for i in 0..self.list.len() {
             let double_tap = self.list.get(i + 1).map_or(0.0, |next| self.double_tap(&self.list[i], next));
             let step = &mut self.list[i];
-            if step.gap != slow_gap.0 {
-                slow_gap = (step.gap, pow(step.gap, 1.45));
-            }
-            step.slow_gap = slow_gap.1;
+            step.slow_gap = slow_gaps.get(step.gap, || pow(step.gap, 1.45));
             step.double_tap = double_tap;
             step.spread = smoother(step.lazy_jump, 15.0, DIAMETER * 1.5);
             step.unstacked = smoother(step.lazy_jump, 0.0, RADIUS);
@@ -165,7 +165,15 @@ impl Steps {
         let window = (now / great).min(1.0);
         let window = window * window * window * window * window;
         let near = progress(step.lazy_jump, DIAMETER, RADIUS);
-        if ratio == 1.0 { 0.0 } else { 1.0 - pow(ratio, near * near * (1.0 - window)) }
+        let easy = near * near * (1.0 - window);
+        if ratio == 1.0 || easy == 0.0 { 0.0 } else { 1.0 - pow(ratio, easy) }
+    }
+
+    /// How visible a note is without Hidden, for more than one time.
+    pub fn shown(&self, step: &Step) -> impl Fn(f64) -> f64 {
+        let (until, start) = (step.map_time, step.map_time - step.preempt);
+        let length = 400.0 * (step.preempt / 450.0).min(1.0);
+        move |time| if time > until { 0.0 } else { ((time - start) / length).clamp(0.0, 1.0) }
     }
 
     /// How visible a note is at a time of the map, from 0 to 1.
@@ -254,13 +262,16 @@ impl Step {
             return step;
         }
         // On a slider there are two ways to look at the angle: at its head, and where the player lets go.
-        let (turn_at, end_from) = match &last.shape {
-            Shape::Slider(drag) if before.length > 0.0 => (last.at, drag.before_tail),
-            _ => (before.lazy_end, before_that.lazy_end),
+        let mut turn_at = before.lazy_end;
+        step.angle = match &last.shape {
+            Shape::Slider(drag) if before.length > 0.0 => {
+                turn_at = last.at;
+                angle(note.at, turn_at, before_that.lazy_end).min(angle(note.at, before.lazy_end, drag.before_tail))
+            }
+            _ => angle(note.at, turn_at, before_that.lazy_end),
         };
         let way = note.at - turn_at;
         step.direction = f64::from(way.y.abs()).atan2(f64::from(way.x.abs()));
-        step.angle = angle(note.at, turn_at, before_that.lazy_end).min(angle(note.at, before.lazy_end, end_from));
         step
     }
 }
