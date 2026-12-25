@@ -1,22 +1,22 @@
 # Contributing to ParseCore
 
-Thank you for taking the time! This project follows a [Code of Conduct](CODE_OF_CONDUCT.md).
+Thanks for taking the time! This project follows a [Code of Conduct](CODE_OF_CONDUCT.md).
 
-## The one rule that matters
+### Keep the values exact
 
-The values are the ones of the game, to the last bit. Every change has to keep it that way.
+ParseCore gives the same values as the game, to the last bit. Every change has to keep it that way.
 
-* **Don't tidy the arithmetic.** `a * b + c`, `x * x * x` and `f32` are written like that on purpose. A nicer formula is
-  a different number.
-* **Use the helpers in `math.rs`.** `pow` stops the compiler from choosing another formula, `pow_whole` multiplies out,
+* Don't tidy up the arithmetic. `a * b + c`, `x * x * x` and `f32` are written like that on purpose, and a nicer formula
+  gives a different number.
+* Use the helpers in `math.rs`. `pow` stops the compiler from choosing another formula, `pow_whole` multiplies out and
   `blend` rounds only once.
-* **Compare with the game, not with the last answer.** The files in `tests/values` came from the game. If a value there has to
-  change, say in the pull request how you checked it.
-* **Write it yourself.** Read what the game does, then solve it in our own way. Don't translate its classes.
-* **Start every `.rs` file with our licence,** the same text as in the other files.
-* **Say what it is for.** Every function, type and public field has a short line of documentation.
+* Check your results against the game, not against what ParseCore said before. The files in `tests/values` came from the
+  game. If a value there has to change, say in the pull request how you checked it.
+* Write your own code. Read what the game does, then solve it in our own way. Don't translate its classes.
+* Put our licence at the top of every `.rs` file, with the same text as in the other files.
+* Give every function, type and public field a short line of documentation that says what it is for.
 
-## Where things are
+### Where things are
 
 ```
 src/
@@ -43,7 +43,7 @@ examples/      a small command for the stars of a map
 benches/       how fast it is: `cargo bench`
 ```
 
-## Checking your work
+### Checking your work
 
 ```bash
 cargo test
@@ -51,19 +51,19 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-The tests compare every digit on Windows and allow for tiny differences elsewhere, because every system brings its own
-`pow`. Please never add real maps: they belong to their mappers.
+The tests compare every digit on Windows and allow for tiny differences elsewhere, because every system has its own `pow`.
+Please never add real maps, because they belong to their mappers.
 
 ## Reporting a wrong value
 
-Name the map, the mode, the mods, what ParseCore says and what the game says, and your version and operating system.
-Other calculators often lag behind the game, so please compare with the game itself.
+Tell us the map, the mode, the mods, what ParseCore says and what the game says. We also need your version and operating
+system. Other calculators are often behind the game, so please compare with the game itself.
 
-## Pull requests
+### Pull requests
 
 Titles follow [Conventional Commits](https://www.conventionalcommits.org/), like `fix(catch): ...`. The scopes are
-`beatmap`, `osu`, `taiko`, `catch`, `mania`, `mods`, `pp`, `scoring`, `readme`, `docs`, `ci` and `packaging`. New
-dependencies and `unsafe` aren't accepted.
+`beatmap`, `osu`, `taiko`, `catch`, `mania`, `mods`, `pp`, `scoring`, `readme`, `docs`, `ci` and `packaging`. We
+don't accept new dependencies or `unsafe`.
 
 <div align="center">
 
