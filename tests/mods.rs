@@ -24,7 +24,7 @@
 
 mod made_up;
 
-use parsecore::{Beatmap, Error, Mod, Mode, Mods, Settings};
+use parsecore::{Beatmap, Difficulty, Error, Mod, Mode, Mods, Notes, Settings};
 
 #[test]
 fn mods_are_read_in_every_way() {
@@ -46,6 +46,37 @@ fn speed_can_be_set() {
     mods.set(Mod::DoubleTime, "speed_change", 1.2).unwrap();
     assert!(stars(&Mods::none()) < stars(&mods) && stars(&mods) < usual);
     assert!(mods.set(Mod::DoubleTime, "speed_change", true).is_err());
+}
+
+#[test]
+fn settings_are_rounded_like_in_osu() {
+    let mut mods = Mods::none();
+    for (speed, rounded) in [(1.035, 1.04), (1.245, 1.24), (1.3, 1.3)] {
+        mods.set(Mod::DoubleTime, "speed_change", speed).unwrap();
+        assert_eq!(mods.rate(), rounded);
+    }
+
+    // Notes are seen for 374 milliseconds in osu!, not for 375.
+    let map: Beatmap = made_up::map(0, 10).parse().unwrap();
+    let mut mods = Mods::none();
+    mods.set(Mod::Adjust, "approach_rate", 10.5).unwrap();
+    let Notes::Osu(notes) = map.notes(Mode::Osu, &mods).unwrap() else { panic!("not osu!") };
+    assert!(notes.iter().all(|note| note.preempt == 374.0));
+}
+
+#[test]
+fn only_approach_circles_can_be_hidden() {
+    let map: Beatmap = made_up::map(0, 200).parse().unwrap();
+    let flashlight = |mods: &Mods| match map.difficulty(Mode::Osu, mods).unwrap() {
+        Difficulty::Osu(osu) => osu.flashlight,
+        _ => panic!("not osu!"),
+    };
+    let mut mods = Mods::parse("FL", Mode::Osu).unwrap();
+    let without = flashlight(&mods);
+    mods.set(Mod::Hidden, "only_fade_approach_circles", true).unwrap();
+    let approach = flashlight(&mods);
+    mods.set(Mod::Hidden, "only_fade_approach_circles", false).unwrap();
+    assert!(without < approach && approach < flashlight(&mods));
 }
 
 #[test]
