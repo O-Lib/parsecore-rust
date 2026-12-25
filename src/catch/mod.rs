@@ -38,6 +38,8 @@ use notes::{Sky, What, plate};
 
 /// Half a plate is this wide after everything was scaled to it.
 const HALF_PLATE: f32 = 41.0;
+/// How many steps in a row are looked at, the current one included.
+const MEMORY: usize = 11;
 
 /// How hard a map is in osu!catch.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -116,9 +118,8 @@ impl Course {
         };
         let sky = Sky::new(map, mods, settings.cs);
         let first = map.objects.first().map_or(0.0, |first| first.time);
-        let last = map.objects.iter().map(crate::HitObject::end).fold(f64::MIN, f64::max);
         let narrow = 1.0 - (settings.cs - 5.5).max(0.0) * 0.0625;
-        let movement = Movement::new(&sky.catches, mods.rate_between(first, last), plate(settings.cs) * 0.5 * narrow);
+        let movement = Movement::new(&sky.catches, mods.rate_between(first, || map.end()), plate(settings.cs) * 0.5 * narrow);
         Self { base, sky, movement }
     }
 }
@@ -176,6 +177,7 @@ struct Movement {
     scale: f32,
     fade: Fade,
     sections: Sections,
+    /// The last steps, at most [`MEMORY`] of them.
     steps: Vec<Step>,
     now: f64,
     last_time: f64,
@@ -191,7 +193,7 @@ impl Movement {
             scale,
             fade: Fade::new(0.2),
             sections: Sections::new(750.0),
-            steps: Vec::with_capacity(catches.len()),
+            steps: Vec::with_capacity(MEMORY),
             now: 0.0,
             last_time: 0.0,
             player: catches.first().map_or(0.0, |first| first.x * scale),
@@ -204,6 +206,9 @@ impl Movement {
         let goal = to.x * self.scale;
         let reach = HALF_PLATE - 16.0;
         let moved = self.player.max(goal - reach).min(goal + reach);
+        if self.steps.len() == MEMORY {
+            self.steps.remove(0);
+        }
         self.steps.push(Step { time: delta.max(40.0), way: moved - self.player, exact: goal - self.player });
         self.player = if from.spare.is_none() { goal } else { moved };
 
@@ -240,7 +245,7 @@ fn effort(steps: &[Step], spare: Option<f32>, rate: f64) -> f64 {
         let same_side = here.way > 0.0 && last.way > 0.0 || here.way < 0.0 && last.way < 0.0;
         same_side && (speed(&here) / speed(last) - 1.0).abs() <= 0.05
     };
-    effort *= pow_whole(0.7, before.iter().rev().take(10).take_while(even).count() as u32);
+    effort *= pow_whole(0.7, before.iter().rev().take_while(even).count() as u32);
 
     if let Some(left) = spare.filter(|left| *left <= 20.0) {
         effort *= 1.0 + 5.7 * f64::from((20.0 - left) / 20.0) * pow((here.time * rate).min(265.0) / 265.0, 1.5);
