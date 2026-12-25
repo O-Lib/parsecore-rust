@@ -26,24 +26,41 @@ use std::collections::VecDeque;
 
 use crate::math::{add_up, logistic, pow};
 
-/// How much is left of a strain after some time. Many notes in a row have the same distance, so the last answer is kept.
+/// Remembers the last answers to a slow question. Rhythms repeat, so there are only a few different ones.
+pub(crate) struct Known([(f64, f64); 16]);
+
+impl Known {
+    /// Nothing is known yet.
+    pub fn new() -> Self {
+        Self([(f64::NAN, 0.0); 16])
+    }
+
+    /// The answer for `x`. It is only worked out if it isn't known.
+    pub fn get(&mut self, x: f64, work_out: impl FnOnce() -> f64) -> f64 {
+        // Mixes the digits, so that numbers close to each other get different places.
+        let known = &mut self.0[(x.to_bits().wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 60) as usize];
+        if known.0 != x {
+            *known = (x, work_out());
+        }
+        known.1
+    }
+}
+
+/// How much is left of a strain after some time.
 pub(crate) struct Fade {
     base: f64,
-    last: (f64, f64),
+    known: Known,
 }
 
 impl Fade {
     /// Fades to `base` of its strength within a second.
     pub fn new(base: f64) -> Self {
-        Self { base, last: (0.0, 1.0) }
+        Self { base, known: Known::new() }
     }
 
-    /// What is left after some milliseconds. The last answer is kept, because rhythms repeat.
+    /// What is left after some milliseconds.
     pub fn after(&mut self, ms: f64) -> f64 {
-        if ms != self.last.0 {
-            self.last = (ms, pow(self.base, ms / 1000.0));
-        }
-        self.last.1
+        self.known.get(ms, || pow(self.base, ms / 1000.0))
     }
 }
 
