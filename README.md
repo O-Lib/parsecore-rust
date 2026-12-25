@@ -29,7 +29,7 @@ call for the stars.
 * Use all four modes, also for maps that were made for osu!, with all mods and their settings.
 * Rate old and new scores. For scores from before lazer, ParseCore uses the points to work out how often the combo
   broke.
-* It has about 6,200 lines of code, no dependencies and no `unsafe`. Most maps take about a millisecond.
+* It has about 6,700 lines of code, no dependencies and no `unsafe`. Most maps take about a millisecond.
 * It skips broken lines in a file and can recognise maps that are built to keep a server busy.
 
 ### Installation
@@ -74,6 +74,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 To try it without writing code, run `cargo run --release --example pp -- map.osu HDDT`.
 
 For another mode, pass a different `Mode`. You can keep the difficulty and use it for as many scores as you like.
+
+#### Live pp
+
+To show pp while someone is still playing, use `gradual`. It rates the map one object at a time:
+
+```rust,no_run
+use parsecore::{Beatmap, Mode, Mods, Score};
+
+fn show(map: &Beatmap, hits_so_far: &Score) -> Result<(), parsecore::Error> {
+    let mut gradual = map.gradual(Mode::Osu, &Mods::none())?;
+    if let Some(first) = gradual.next() {
+        println!("{} stars after the first object", first.difficulty.stars());
+    }
+    // Skip 99 objects and go straight to the 101st.
+    if let Some(moment) = gradual.nth(99) {
+        println!("{} pp at {} ms", moment.difficulty.pp(hits_so_far), moment.time);
+    }
+    Ok(())
+}
+```
+
+ParseCore adds up the whole map so far each time you ask. If you don't need the values after every object, skip some with
+`nth` to save time.
+
+#### Graphs
+
+`strains` gives you the difficulty of every note, separately for aim, speed and the other skills. Call `bars` with the
+number of bars you want to draw:
+
+```rust,no_run
+use parsecore::{Beatmap, Mode, Mods};
+
+fn draw(map: &Beatmap) -> Result<(), parsecore::Error> {
+    let strains = map.strains(Mode::Osu, &Mods::none())?;
+    for (skill, heights) in strains.bars(100).skills {
+        println!("{skill:?}: {heights:?}");
+    }
+    Ok(())
+}
+```
+
+The skills use different scales, so you can't compare an aim bar with a speed bar.
 
 #### All the details
 
@@ -138,6 +180,7 @@ We compared every value with the game itself, osu! 2026.1204.0, without any roun
 | | Compared | Different |
 |---|---|---|
 | stars, their parts, pp and its parts: 254 real maps and many random ones, with all kinds of mods | 141,291 values | 0 |
+| stars and pp partway through a map, and the strain of every note: made-up maps with all kinds of mods | over 14 million values | 0 |
 | scores from before lazer: points, bonus and multipliers | 2,564 maps with mods | 0 |
 | notes in every mode, and hit windows | 1,962 maps with mods | 0 |
 | maps that were read, written and read again | 254 real maps | 0 |
