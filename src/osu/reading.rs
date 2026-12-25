@@ -22,7 +22,7 @@
 
 //! How hard it is to see what comes next.
 
-use std::f64::consts::PI;
+use std::{f64::consts::PI, sync::Arc};
 
 use super::steps::{Step, Steps};
 use crate::{
@@ -35,10 +35,11 @@ use crate::{
 const WINDOW: f64 = 3000.0;
 
 /// How hard it is to see what comes next.
+#[derive(Clone)]
 pub(super) struct Reading {
     fade: Fade,
     tempo: Fade,
-    now: f64,
+    pub now: f64,
     hidden: bool,
     touch: bool,
     factor: f64,
@@ -49,7 +50,7 @@ pub(super) struct Reading {
     calm_until: Option<f64>,
     calm_notes: f64,
     all: Vec<f64>,
-    turns: Vec<Turn>,
+    turns: Arc<[Turn]>,
     /// How long notes are visible is nearly always the same, so what follows from it is remembered.
     short: Known,
     long: Known,
@@ -233,9 +234,10 @@ fn turns(turns: &[Turn]) -> f64 {
 }
 
 /// How hard it is to find the notes in the dark.
+#[derive(Clone)]
 pub(super) struct Flashlight {
     fade: Fade,
-    now: f64,
+    pub now: f64,
     last_time: f64,
     sections: Sections,
     hidden: bool,
