@@ -137,7 +137,7 @@ impl Course {
             holds: 0,
         };
         let first = board.notes.first().map_or(0.0, |first| first.time);
-        let rate = mods.rate_between(first, board.notes.iter().map(|note| note.end).fold(f64::MIN, f64::max));
+        let rate = mods.rate_between(first, || board.notes.iter().map(|note| note.end).fold(f64::MIN, f64::max));
         let mut sorted = board.notes.clone();
         old_sort(&mut sorted);
         Self { base, notes: board.notes, sorted, strain: Strain::new(board.keys as usize, rate) }
