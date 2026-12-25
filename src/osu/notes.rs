@@ -144,11 +144,6 @@ impl Field {
             .collect();
         Self { notes, radius }
     }
-
-    /// The highest possible combo.
-    pub fn max_combo(&self) -> u32 {
-        self.notes.iter().map(|note| if let Shape::Slider(drag) = &note.shape { 2 + drag.repeats + drag.ticks } else { 1 }).sum()
-    }
 }
 
 /// Half the size of a circle compared to one with a radius of 128.
