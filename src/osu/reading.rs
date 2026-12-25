@@ -26,13 +26,15 @@ use std::f64::consts::PI;
 
 use super::steps::{Step, Steps};
 use crate::{
-    math::{add_up, blend, cos_until, logistic, mix, norm, pow, progress, within},
+    math::{add_up, blend, cos_until, logistic, norm, pow, progress, within},
     mods::{Mod, Mods},
     skill::{Fade, Harmonic, Sections},
 };
 
 /// Notes further away than this don't matter.
 const WINDOW: f64 = 3000.0;
+/// This many milliseconds at the start are easier, because players know them by heart.
+const KNOWN: f64 = 40_000.0;
 
 /// How hard it is to see what comes next.
 pub(super) struct Reading {
@@ -45,9 +47,8 @@ pub(super) struct Reading {
     pull: Option<f64>,
     relax: bool,
     autopilot: bool,
-    /// The first minute counts less.
-    calm_until: Option<f64>,
-    calm_notes: f64,
+    /// When the first note is.
+    start: Option<f64>,
     all: Vec<f64>,
 }
 
@@ -69,8 +70,7 @@ impl Reading {
             pull: mods.has(Mod::Magnetised).then(|| 1.0 - f64::from(mods.pull)),
             relax: mods.has(Mod::Relax),
             autopilot: mods.has(Mod::Autopilot),
-            calm_until: None,
-            calm_notes: 0.0,
+            start: None,
             all: Vec::with_capacity(steps.list.len()),
         }
     }
@@ -79,7 +79,7 @@ impl Reading {
     pub fn add(&mut self, steps: &Steps, i: usize) {
         let step = &steps.list[i];
         let left = self.fade.after(step.delta);
-        let mut value = if step.spinner || i == 0 { 0.0 } else { self.value(steps, i) };
+        let mut value = if step.spinner { 0.0 } else { self.value(steps, i) };
         if self.touch {
             value = pow(value, 0.89);
         }
@@ -93,10 +93,13 @@ impl Reading {
             value *= 0.1;
         }
         value *= self.factor;
-        self.now = self.now * left + value * (1.0 - left) * 2.5;
-        if step.time <= *self.calm_until.get_or_insert(step.time + 60_000.0) {
-            self.calm_notes += 1.0;
+        value = value * (1.0 - left) * 2.5;
+        let start = *self.start.get_or_insert(step.time);
+        if step.time <= start + KNOWN {
+            let part = blend(1.0, 10.0, within((step.time - start) / KNOWN, 0.0, 1.0));
+            value *= blend(0.2, 1.0, part.log10());
         }
+        self.now = self.now * left + value;
         self.all.push(self.now);
     }
 
@@ -104,7 +107,7 @@ impl Reading {
     fn value(&mut self, steps: &Steps, i: usize) -> f64 {
         let step = &steps.list[i];
         let preempt = step.preempt / steps.rate;
-        let speed = (step.lazy_jump / step.gap).max(1.0);
+        let speed = (step.jump / step.gap).max(1.0);
         let coming = coming(steps, i);
         let passed = passed(steps, i, preempt);
         let turns = turns(steps, i);
@@ -124,23 +127,22 @@ impl Reading {
     /// How much harder a note is to read with Hidden.
     #[allow(clippy::too_many_arguments)]
     fn hidden(&self, steps: &Steps, i: usize, preempt: f64, coming: f64, passed: f64, turns: f64, speed: f64) -> f64 {
-        let (step, last) = (&steps.list[i], &steps.list[i - 1]);
-        let value = (pow(preempt, 2.2) * 0.01 + pow(coming + passed, 3.3) * 3.0) * turns * speed * 0.01;
-        let mut value = pow(value, 0.4) * 0.28;
+        let step = &steps.list[i];
+        let mut value = (pow(preempt, 2.2) * 0.01 + pow(coming + passed, 3.3) * 3.0) * turns * speed * 0.01;
         // Stacked notes that are gone before the one on top of them is hit.
-        if step.lazy_jump == 0.0 && steps.visible(step, last.map_time, true) == 0.0 && last.time > step.time - preempt {
-            value += 0.28 * 2500.0 / pow(step.gap, 1.5);
+        if let Some(last) = i.checked_sub(1).map(|last| &steps.list[last])
+            && step.lazy_jump == 0.0
+            && steps.visible(step, last.map_time, true) == 0.0
+            && last.time > step.time - preempt
+        {
+            value += 1_000_000.0 / (step.gap * step.gap);
         }
-        value
+        pow(value, 0.4) * 0.28
     }
 
     /// The sum of all notes, and about how many of them are hard.
     pub fn finish(self, harmonic: &Harmonic) -> (f64, f64) {
-        let mut values: Vec<f64> = self.all.iter().copied().filter(|value| *value > 0.0).collect();
-        for (i, value) in values.iter_mut().enumerate().take(self.calm_notes as usize) {
-            *value *= mix(0.0, 1.0, mix(1.0, 10.0, i as f64 / self.calm_notes).log10());
-        }
-        let (value, weights) = harmonic.sum(values, 1.0);
+        let (value, weights) = harmonic.sum(self.all.clone(), 1.0);
         let top = value / weights;
         if weights == 0.0 || top == 0.0 {
             return (value, 0.0);
@@ -270,9 +272,6 @@ impl Flashlight {
         for (back, old) in steps.list[..i].iter().rev().take(10).enumerate() {
             time += later.gap;
             later = old;
-            if old.spinner {
-                continue;
-            }
             let distance = f64::from((step.at - old.end_at).length());
             if back == 0 {
                 close = (distance / 75.0).min(1.0);
@@ -280,23 +279,27 @@ impl Flashlight {
             let stacked = (old.lazy_jump / scale / 25.0).min(1.0);
             let unseen = 1.0 + 0.4 * (1.0 - steps.visible(step, old.map_time, self.fades));
             value += stacked * unseen * scale * distance / time;
-            if (old.angle - step.angle).abs() < 0.02 {
-                repeated += (1.0 - 0.1 * back as f64).max(0.0);
+            if !old.angle.is_nan() && !step.angle.is_nan() {
+                let same = progress((old.angle - step.angle).abs(), 2_f64.to_radians(), 0.0);
+                repeated += same * (1.0 - 0.1 * back as f64).max(0.0);
             }
         }
         value *= close;
         value *= value;
-        if self.hidden {
-            value *= 1.0 + 0.2;
-        }
         value *= 0.2 + (1.0 - 0.2) / (repeated + 1.0);
+        if self.hidden {
+            value *= 1.2;
+        }
         if step.slider {
-            let length = step.lazy_length / scale;
-            let mut bonus = pow((length / step.drag_time - 0.5).max(0.0), 0.5) * length;
-            if step.repeats > 0 {
-                bonus /= f64::from(step.repeats + 1);
+            let length = step.lazy_length / scale / f64::from(step.repeats + 1);
+            let mut bonus = pow(step.lazy_length, 0.8) * logistic(step.pace, 1.2, 10.0, 1.0);
+            // What can be seen all the time doesn't have to be remembered.
+            bonus *= (length / 150.0).min(1.0);
+            if step.path_length > 0.0 {
+                bonus *= (2.0 * length / step.path_length).min(1.0);
             }
-            value += bonus * 1.3;
+            bonus /= 0.1 * f64::from(step.repeats) + 1.0;
+            value += bonus * 2.5;
         }
         value
     }
