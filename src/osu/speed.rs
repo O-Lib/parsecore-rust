@@ -35,6 +35,7 @@ const MEMORY: f64 = 5000.0;
 const MEMORY_NOTES: usize = 32;
 
 /// How hard it is to tap in time.
+#[derive(Clone)]
 pub(super) struct Speed {
     fade: Fade,
     now: f64,
@@ -253,6 +254,11 @@ impl Speed {
         }
         total *= progress(f64::from(island.notes), 22.0, 3.0);
         (4.0 + total * 0.95).sqrt() / 2.0
+    }
+
+    /// How hard the last note was.
+    pub fn last(&self) -> f64 {
+        self.all.last().copied().unwrap_or(0.0)
     }
 
     /// The sum of all notes, and how many of them matter.
