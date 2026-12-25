@@ -1,1 +1,205 @@
-This is intended to become the new Parsecore in the Rust programming language at a later date.
+<div align="center">
+
+![ParseCore-Rust](https://i.imgur.com/JhpYxMJ.png)
+
+**A Rust library for osu! beatmaps: parsing, mods, star rating and performance points.**
+
+[![Crates.io Version](https://img.shields.io/crates/v/parsecore?style=for-the-badge&color=pink)](https://crates.io/crates/parsecore)
+[![Rust](https://img.shields.io/crates/msrv/parsecore?style=for-the-badge&color=blue)](https://www.rust-lang.org)
+[![License](https://img.shields.io/github/license/O-Lib/parsecore-rust?style=for-the-badge&color=green)](https://github.com/O-Lib/parsecore-rust/blob/master/LICENSE)
+[![Docs](https://img.shields.io/docsrs/parsecore?style=for-the-badge&logo=docsdotrs&logoColor=white&label=docs)](https://docs.rs/parsecore)
+[![CI](https://img.shields.io/github/actions/workflow/status/O-Lib/parsecore-rust/ci.yml?branch=master&style=for-the-badge&logo=githubactions&logoColor=white&label=tests)](https://github.com/O-Lib/parsecore-rust/actions/workflows/ci.yml)
+[![Discord](https://img.shields.io/discord/1499516844711608350?style=for-the-badge&logo=discord&label=discord&color=5865F2)](https://discord.gg/9p7whE7QxQ)
+
+</div>
+
+### Overview
+
+ParseCore-Rust reads and writes `.osu` beatmaps and calculates star ratings and performance points for all four game
+modes: osu!, taiko, catch and mania, including converts and the full mod system.
+
+The values are **bit for bit identical** to the ones the game awards. The library can do what
+[ParseCore for Python](https://github.com/O-Lib/parsecore) and
+[ParseCore-JS](https://github.com/O-Lib/parsecore-js) can do, but has its own design with one type for a map and one
+call for the stars.
+
+### Features
+
+* Read a map, pick the mods and get the stars with one call.
+* Use all four modes, also for maps that were made for osu!, with all mods and their settings.
+* Rate old and new scores. For scores from before lazer, ParseCore uses the points to work out how often the combo
+  broke.
+* It has about 6,200 lines of code, no dependencies and no `unsafe`. Most maps take about a millisecond.
+* It skips broken lines in a file and can recognise maps that are built to keep a server busy.
+
+### Installation
+
+ParseCore needs Rust 1.88 or newer.
+
+```bash
+cargo add parsecore
+```
+
+Until the first release is on crates.io, or if you want the newest version:
+
+```bash
+cargo add --git https://github.com/O-Lib/parsecore-rust
+```
+
+### Quick start
+
+```rust,no_run
+use parsecore::{Beatmap, Mode, Mods};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let map = Beatmap::from_path("map.osu")?;
+    let mods = Mods::parse("HDDT", Mode::Osu)?;
+
+    let difficulty = map.difficulty(Mode::Osu, &mods)?;
+    println!("{} stars, {}x", difficulty.stars(), difficulty.max_combo());
+
+    let mut score = difficulty.perfect_score();
+    println!("{} pp for a perfect play", difficulty.pp(&score));
+
+    score.combo = 500;
+    score.accuracy = 0.985;
+    score.hits.great -= 12;
+    score.hits.ok = 11;
+    score.hits.miss = 1;
+    println!("{} pp for this one", difficulty.pp(&score));
+    Ok(())
+}
+```
+
+To try it without writing code, run `cargo run --release --example pp -- map.osu HDDT`.
+
+For another mode, pass a different `Mode`. You can keep the difficulty and use it for as many scores as you like.
+
+#### All the details
+
+```rust,no_run
+use parsecore::{Difficulty, Performance, Score};
+
+fn show(difficulty: &Difficulty, score: &Score) {
+    if let Difficulty::Osu(osu) = difficulty {
+        println!("aim {}, speed {}, reading {}", osu.aim, osu.speed, osu.reading);
+    }
+    if let Performance::Osu(pp) = difficulty.performance(score) {
+        println!("aim {}, speed {}, accuracy {}", pp.aim, pp.speed, pp.accuracy);
+    }
+}
+```
+
+#### Mods
+
+```rust
+use parsecore::{Mod, Mode, Mods};
+
+fn main() -> Result<(), parsecore::Error> {
+    let from_letters = Mods::parse("HDHR", Mode::Osu)?;
+    let from_an_old_score = Mods::from_bits(24, Mode::Osu);
+    assert_eq!(from_letters, from_an_old_score);
+
+    let mut faster = Mods::none();
+    faster.set(Mod::DoubleTime, "speed_change", 1.3)?;
+    assert_eq!(faster.rate(), 1.3);
+    Ok(())
+}
+```
+
+Scores from before lazer also need `Mod::Classic`. Set `score.classic_points` if you know their points.
+
+#### Maps
+
+```rust,no_run
+use parsecore::{Beatmap, Mod, Mode, Mods, Notes};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut map = Beatmap::from_path("map.osu")?;
+    println!("{} - {}", map.metadata.artist, map.metadata.title);
+
+    // The notes as they are played, here with four columns.
+    if let Notes::Mania { keys, notes } = map.notes(Mode::Mania, &Mods::none().with(Mod::Key4))? {
+        println!("{} notes in {keys} columns", notes.len());
+    }
+
+    map.settings.ar = 9.0;
+    std::fs::write("easier.osu", map.to_text())?;
+    Ok(())
+}
+```
+
+If strangers can send you maps, check `map.is_extreme()` before you rate one.
+
+### Accuracy
+
+We compared every value with the game itself, osu! 2026.1204.0, without any rounding:
+
+| | Compared | Different |
+|---|---|---|
+| stars, their parts, pp and its parts: 254 real maps and many random ones, with all kinds of mods | 141,291 values | 0 |
+| scores from before lazer: points, bonus and multipliers | 2,564 maps with mods | 0 |
+| notes in every mode, and hit windows | 1,962 maps with mods | 0 |
+| maps that were read, written and read again | 254 real maps | 0 |
+
+We also broke another 238,143 maps on purpose, and none of them made ParseCore panic or hang. `cargo test` runs a smaller
+part of all this on made-up maps, because real ones belong to their mappers.
+
+`pow`, `sin` and similar functions come from the operating system. Linux and macOS round a few of them differently than
+Windows, so the last digits can differ there, in the game as well as in ParseCore.
+
+You get the same values no matter how you build the library. Compilers like to swap `0.125^x` for a faster formula that
+rounds differently, so ParseCore stops them from doing that.
+
+### Speed
+
+This is how it compares with our first Rust version. The times are averages of 162 to 240 real maps and include reading
+the file:
+
+| | Before | Now | | Memory before | Memory now |
+|---|---|---|---|---|---|
+| read | 1.83 ms | 0.29 ms | 6x | 6.6 MB | 0.8 MB |
+| osu! | 4.67 ms | 1.15 ms | 4x | 11.5 MB | 1.9 MB |
+| taiko | 4.41 ms | 0.74 ms | 6x | 10.0 MB | 1.4 MB |
+| catch | 3.96 ms | 0.40 ms | 10x | 8.6 MB | 1.0 MB |
+| mania | 15.04 ms | 0.93 ms | 16x | 43.5 MB | 3.6 MB |
+
+The memory columns show the most that one map needed. To measure a made-up map on your machine, run `cargo bench`.
+
+### Coming from Python or JS
+
+| Python and JS | Rust |
+|---|---|
+| `LegacyBeatmapDecoder` | `Beatmap::from_path(path)` |
+| converter, processor, `GetPlayableBeatmap`, `OsuDifficultyCalculator` | `map.difficulty(Mode::Osu, &mods)` |
+| `ScoreInfo` and `HitResult` | `Score` and `Hits` |
+| `OsuPerformanceCalculator` | `difficulty.performance(&score)` |
+| `ModFactory` | `Mods::parse("HDDT", Mode::Osu)` |
+| `LegacyBeatmapEncoder` | `map.to_text()` |
+
+### What it doesn't do
+
+ParseCore doesn't handle gameplay, skins or anything online, and it only keeps storyboards as text. The mods Random and
+Target Practice return an error, because they change the map by chance.
+
+### Contributing
+
+Please read [CONTRIBUTING.md](https://github.com/O-Lib/parsecore-rust/blob/master/CONTRIBUTING.md) first. You can see what's new in [CHANGELOG.md](https://github.com/O-Lib/parsecore-rust/blob/master/CHANGELOG.md). To report a security issue, see [SECURITY.md](https://github.com/O-Lib/parsecore-rust/blob/master/SECURITY.md).
+
+### Licence
+
+MIT, see [LICENSE](https://github.com/O-Lib/parsecore-rust/blob/master/LICENSE). The formulas and constants come from osu!, see [THIRD_PARTY.md](https://github.com/O-Lib/parsecore-rust/blob/master/THIRD_PARTY.md). ParseCore is
+not affiliated with ppy.
+
+### Contributors
+
+<!-- contributors:start -->
+<!-- contributors:end -->
+
+<div align="center">
+
+<img src="https://raw.githubusercontent.com/catppuccin/catppuccin/main/assets/footers/gray0_ctp_on_line.svg?sanitize=true" />
+
+<code>&copy; 2026 <a href="https://github.com/O-Lib">O!Lib Team</a></code>
+
+</div>

@@ -1,0 +1,53 @@
+{
+  "bot_name": "ParseCore Bot",
+  "templates": {
+    "header": "## {bot_name} review\n\nThis check runs again after every push and whenever you edit the title or description.",
+    "verdict_pass": "**All checks passed.** A maintainer will look at your change soon.",
+    "verdict_fail": "**Some things need fixing.** At least one required check failed. You can see what to change under *Required fixes*.",
+    "verdict_warn": "**Passed, with a few remarks.** Nothing is blocking this pull request, but please look at the checks marked *Warning*.",
+    "footer": "\n---\n<sub>The checks are set up in <code>.github/parsecore-bot/config.json</code>.</sub>"
+  },
+  "checks": {
+    "title": {
+      "enabled": true,
+      "blocking": true,
+      "pattern": "^(feat|fix|docs|style|refactor|perf|test|chore|revert)(\\((beatmap|osu|taiko|catch|mania|mods|pp|scoring|readme|docs|ci|packaging)\\))?(!)?: .{1,72}$",
+      "pass": "The title follows Conventional Commits.",
+      "fail": "Please write the title as `type(scope): subject`, for example `fix(catch): correct the hyper dash timing`. The type can be feat, fix, docs, style, refactor, perf, test, chore or revert. The scope is optional and can be beatmap, osu, taiko, catch, mania, mods, pp, scoring, readme, docs, ci or packaging. Keep the subject to 72 characters or less."
+    },
+    "template": {
+      "enabled": true,
+      "blocking": true,
+      "pass": "The template is filled out.",
+      "fail": "Please fill out the template: write a short summary, tick at least one type of change and go through the checklist."
+    },
+    "parity": {
+      "enabled": true,
+      "blocking": true,
+      "pass": "The Accuracy section says how the values were checked.",
+      "fail": "This changes code in `src/` that can affect the calculated values, but the Accuracy section is empty or says N/A. Please write which values can change and how you compared them with the game.",
+      "skip": "No code in `src/` was changed, so this isn't needed."
+    },
+    "docs": {
+      "enabled": true,
+      "blocking": false,
+      "pass": "The public API changed, and so did the docs.",
+      "fail": "This adds or changes something public in `src/`, but the docs are still the same. If users will notice the change, please update the README or the docs. This is only a reminder and doesn't block anything.",
+      "skip": "No changes to the public API were found, so the docs can stay as they are."
+    },
+    "comment_policy": {
+      "enabled": false,
+      "blocking": true,
+      "pass": "No `//` comments were added in `src/`.",
+      "fail": "This adds `//` comments in `src/`. Please move them into a doc comment or into the description of the pull request. If the bot got this wrong, add `[skip-comment-check]` to the description.",
+      "skip_marker": "[skip-comment-check]"
+    },
+    "size": {
+      "enabled": true,
+      "blocking": false,
+      "warn_added_lines": 800,
+      "pass": "The size is fine for a review.",
+      "fail": "This adds more than {limit} lines. If you can, please split it into smaller pull requests. They are quicker to review, and wrong values are easier to spot."
+    }
+  }
+}

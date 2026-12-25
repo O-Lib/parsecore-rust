@@ -1,0 +1,51 @@
+name: 🐛 Bug Report
+description: Panics, parse errors, or other incorrect behavior
+labels: ["Type: Bug", "Status: Needs Triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug!
+        For **wrong pp / star rating values**, please use the dedicated *PP / Star Rating Mismatch* template instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead?
+      placeholder: Decoding this map returns an error, but osu! loads it fine...
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Minimal reproduction
+      description: The smallest code snippet that reproduces the issue. Attach the `.osu` file (zip it) or give the beatmap ID.
+      render: rust
+      placeholder: |
+        use parsecore::Beatmap;
+
+        let map = Beatmap::from_path("map.osu")?;
+    validations:
+      required: true
+  - type: textarea
+    id: backtrace
+    attributes:
+      label: Panic message and backtrace
+      description: If the bug is a panic, paste the message and the output of `RUST_BACKTRACE=1`.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: parsecore version
+      description: "`cargo tree -p parsecore`"
+      placeholder: "1.2.3"
+    validations:
+      required: true
+  - type: input
+    id: rust
+    attributes:
+      label: Rust version & OS
+      description: "`rustc -vV`"
+      placeholder: "rustc 1.88.0, macOS 15 (arm64)"
+    validations:
+      required: true

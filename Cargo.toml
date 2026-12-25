@@ -1,0 +1,38 @@
+[package]
+name = "parsecore"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.88"
+description = "A Rust library for osu! beatmaps: parsing, mods, star rating and performance points."
+readme = "README.md"
+license = "MIT"
+authors = [
+    "Error44 <error44@olib.dev>",
+    "DevilPedrow <devilpedrow@olib.dev>",
+]
+homepage = "https://github.com/O-Lib/parsecore-rust"
+repository = "https://github.com/O-Lib/parsecore-rust"
+documentation = "https://docs.rs/parsecore"
+keywords = ["osu", "beatmap", "difficulty", "performance", "pp"]
+categories = ["game-development", "parser-implementations", "mathematics"]
+exclude = ["/.github/", "/.gitattributes"]
+
+[dependencies]
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[lints.clippy]
+# A tidier formula is a different number.
+suboptimal_flops = "allow"
+excessive_precision = "allow"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+
+[[bench]]
+name = "speed"
+harness = false

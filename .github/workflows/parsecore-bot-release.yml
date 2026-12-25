@@ -1,0 +1,41 @@
+name: ParseCore Bot Release PR
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 8 * * 1"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: release-pr
+  cancel-in-progress: false
+
+jobs:
+  release-pr:
+    name: Propose release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Mint app token
+        id: app-token
+        continue-on-error: true # without the app, the usual token is used
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Verify the logic
+        run: uv run --script .github/parsecore-bot/release_pr.py --self-test
+
+      - name: Open or update the release PR
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+        run: uv run --script .github/parsecore-bot/release_pr.py

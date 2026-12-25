@@ -1,0 +1,15 @@
+# Normalise line endings to LF for source and config files
+*.rs    text eol=lf
+*.toml  text eol=lf
+*.md    text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+*.json  text eol=lf
+*.py    text eol=lf
+*.txt   text eol=lf
+
+# Beatmap fixtures may use CRLF intentionally; don't touch them
+*.osu   -text
+
+# Cargo.lock is generated; keep it out of the diff view
+Cargo.lock  linguist-generated=true
