@@ -68,6 +68,10 @@ pub struct Drag {
     /// How far the cursor moves then.
     pub lazy_length: f64,
     pub(super) lazy_time: f64,
+    /// How fast the ball is, in pixels per millisecond.
+    pub(super) pace: f64,
+    /// How long the path is.
+    pub(super) path_length: f64,
 }
 
 /// One note as it is played, with mods and stacks.
@@ -310,6 +314,8 @@ impl Drag {
             ticks: ticks.len() as u32 * spans,
             tail: raw.end_at + offset,
             before_tail: head,
+            pace: raw.pace,
+            path_length: way.length(),
             ..Self::default()
         };
 
