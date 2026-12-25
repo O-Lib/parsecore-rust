@@ -32,37 +32,30 @@ def render_welcome(
         contributing_url: Absolute link to the contribution guide.
 
     Returns:
-        The rendered comment body, professional and emoji-free.
+        The rendered comment body, friendly and emoji-free.
     """
     if is_first_time:
-        opening = (
-            f"Welcome, @{author}, and thank you for your first contribution to "
-            "parsecore."
-        )
+        opening = "Thanks for your first contribution to ParseCore!"
     else:
-        opening = f"Thank you for the contribution, @{author}."
+        opening = "Thanks for your pull request!"
 
-    who = reviewers or maintainers
-    mention = ", ".join(f"@{name}" for name in who)
-    if reviewers:
-        review_line = f"The requested reviewers ({mention}) will look at this shortly."
-    else:
-        review_line = f"{mention} will review this shortly."
+    who = [f"@{name}" for name in reviewers or maintainers]
+    mention = " and ".join([", ".join(who[:-1]), who[-1]] if len(who) > 1 else who)
 
-    return "\n".join([
-        MARKER,
-        "## Thanks for your pull request",
-        "",
+    process = (
+        "Our automated checks run after every push, and you'll find the results in a separate comment. "
+        f"{mention} will also review the change by hand, which can take a little while."
+    )
+    checklist = (
+        "In the meantime, please make sure the checklist in your pull request is complete. "
+        f"If you're unsure about something, have a look at [CONTRIBUTING.md]({contributing_url})."
+    )
+
+    return "\n\n".join([
+        f"{MARKER}\n## Hi @{author}",
         opening,
-        "",
-        "The automated checks run on every push; their result appears in a "
-        "separate review comment below. A maintainer then goes through the "
-        "change by hand, so please allow a little time for a human review.",
-        "",
-        review_line,
-        "",
-        "While you wait, please make sure the checklist in the pull request "
-        f"template is complete. Our contribution guide is in [CONTRIBUTING.md]({contributing_url}).",
+        process,
+        checklist,
     ])
 
 
@@ -130,8 +123,9 @@ def _self_test() -> int:
     check("links the contribution guide", url in first, True)
 
     repeat = render_welcome("octocat", False, ["DevilPedrow"], MAINTAINERS, url)
-    check("returning contributor greeting", "Thank you for the contribution" in repeat, True)
+    check("returning contributor greeting", "Thanks for your pull request" in repeat, True)
     check("pings requested reviewer", "@DevilPedrow" in repeat, True)
+    check("names everyone once", "@Error44s and @DevilPedrow will" in first, True)
     check("does not name unrequested maintainer", "@Error44s" not in repeat, True)
 
     check("comment is emoji-free", any(ord(c) > 0x2600 for c in first), False)
