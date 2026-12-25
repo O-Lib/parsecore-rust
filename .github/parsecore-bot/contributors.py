@@ -91,7 +91,7 @@ def _run_ci() -> int:
     if not existing:
         repo.create_pull(
             title="docs: update the contributors list",
-            body="Automated refresh of the contributors grid in the README.",
+            body="This updates the list of contributors in the README.",
             head=BRANCH,
             base=base,
         )
