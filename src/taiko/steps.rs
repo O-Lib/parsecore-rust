@@ -198,13 +198,7 @@ fn colours(steps: &mut [Step], hits: &[usize]) {
 fn steady(steps: &[Step], i: usize) -> f64 {
     let Some(last) = i.checked_sub(2) else { return 1.0 };
     let (ratio, before) = (steps[i].ratio, steps[last].ratio);
-    if (1.0 - ratio / before).abs() <= 0.01 {
-        1.0 - ratio / 2.0 * 0.80
-    } else if last <= 1 {
-        1.0
-    } else {
-        1.0 - before / 2.0 * 0.80
-    }
+    if (1.0 - ratio / before).abs() <= 0.01 { (1.0 - ratio / 2.0 * 0.80).max(0.0) } else { (1.0 - before / 2.0 * 0.80).max(0.0) }
 }
 
 /// Hits in the same rhythm.
@@ -339,7 +333,7 @@ fn change(ratio: f64) -> f64 {
         value += -pow((f64::from(part) * PI * ratio).cos(), 4.0);
     }
     value += 8.0 / (1.0 + ratio);
-    value += bell(ratio, 1.0, 0.5, 1.0);
-    value -= bell(ratio, 1.0, 0.3, 1.0);
+    value += bell(ratio, 1.0, 0.21, 1.0);
+    value -= bell(ratio, 1.0, 0.13, 1.0);
     value.max(0.0) / 8_f64.sqrt()
 }
