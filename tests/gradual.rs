@@ -159,6 +159,20 @@ fn looking_at_sliders_changes_nothing() {
 }
 
 #[test]
+fn rating_a_map_again_changes_nothing() {
+    for mode in Mode::ALL {
+        for letters in ["", "HR"] {
+            let mods = Mods::parse(letters, Mode::Osu).unwrap();
+            let again = map(Mode::Osu, 150);
+            // The map keeps the lines of its sliders from the second time on.
+            for _ in 0..4 {
+                assert_eq!(again.difficulty(mode, &mods).unwrap(), map(Mode::Osu, 150).difficulty(mode, &mods).unwrap());
+            }
+        }
+    }
+}
+
+#[test]
 fn notes_can_be_out_of_order() {
     let mut map = map(Mode::Osu, 150);
     map.objects.reverse();
