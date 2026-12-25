@@ -35,7 +35,7 @@ pub use pp::Performance;
 use crate::{
     classic::{ClassicScore, Tally, old_stars},
     gradual::{self, Skill},
-    map::{Beatmap, HitObject, Settings},
+    map::{Beatmap, Settings},
     math::{between, cube, norm, pow, within},
     mods::{Mod, Mods},
     score::{Hits, Score},
@@ -99,10 +99,11 @@ pub struct Difficulty {
 /// Works out how hard a map is.
 pub(crate) fn difficulty(map: &Beatmap, mods: &Mods) -> Difficulty {
     let mut course = Course::new(map, mods);
-    for i in 0..course.steps.list.len() {
-        course.skills.add(&course.steps, i);
+    for step in 0..course.steps.count {
+        course.add(step);
     }
-    let Course { base, field, factor, harmonic, skills, .. } = course;
+    let Course { base, field, factor, harmonic, skills, steps } = course;
+    drop(steps);
     skills.finish(base, &field, field.notes.len(), factor, &harmonic)
 }
 
@@ -157,8 +158,7 @@ impl Course {
             classic_factor: 0.0,
             classic_combo_points: 0.0,
         };
-        let last = map.objects.iter().map(HitObject::end).fold(f64::MIN, f64::max);
-        let rate = mods.rate_between(map.objects.first().map_or(0.0, |first| first.time), last);
+        let rate = mods.rate_between(map.objects.first().map_or(0.0, |first| first.time), || map.end());
         let steps = Steps::new(&field, rate, windows(settings.od)[0]);
         let skills = Skills {
             aim: aim::Aim::new(mods, &steps),
@@ -166,12 +166,18 @@ impl Course {
             reading: reading::Reading::new(mods, &steps),
             flashlight: mods.has(Mod::Flashlight).then(|| reading::Flashlight::new(mods, &steps)),
         };
-        Self { base, field, harmonic: Harmonic::new(steps.list.len()), steps, factor: old_stars(map, &map.settings), skills }
+        Self { base, field, harmonic: Harmonic::new(steps.count), steps, factor: old_stars(map, &map.settings), skills }
+    }
+
+    /// Rates a step.
+    fn add(&mut self, step: usize) {
+        let place = self.steps.go_to(step, &self.field.notes);
+        self.skills.add(&self.steps, place);
     }
 }
 
 impl Skills {
-    /// Rates the step at this place of the list.
+    /// Rates the step at this place of the steps in reach.
     fn add(&mut self, steps: &Steps, i: usize) {
         self.aim.add(steps, i);
         self.speed.add(steps, i);
@@ -199,7 +205,7 @@ impl Skills {
         }
         result.max_combo = result.circles + 2 * result.sliders + result.ticks + result.spinners;
 
-        let (aim, heads) = (self.aim.with_sliders.finish(), self.aim.heads_only.finish());
+        let (aim, heads) = self.aim.finish();
         let speed = self.speed.finish(harmonic);
         let (reading, hard_reading_notes) = self.reading.finish(harmonic);
         let per_other = |sliders: f64, all: f64| sliders / (all - sliders).max(1.0);
@@ -241,7 +247,7 @@ impl gradual::Course for Course {
     }
 
     fn steps(&self) -> usize {
-        self.steps.list.len()
+        self.steps.count
     }
 
     fn step_time(&self, step: usize) -> f64 {
@@ -253,7 +259,8 @@ impl gradual::Course for Course {
     }
 
     fn add(&mut self, step: usize) {
-        self.skills.add(&self.steps, step);
+        self.add(step);
+        self.skills.aim.settle();
     }
 
     fn now(&self) -> Vec<(Skill, f64)> {
