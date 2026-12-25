@@ -31,6 +31,7 @@ pub use pp::Performance;
 
 use crate::{
     classic::{ClassicScore, Tally, old_stars},
+    gradual,
     map::{Beatmap, Mode, Settings},
     math::{add_up, between, logistic, logistic_exp, norm, pow, progress},
     mods::{Mod, Mods},
@@ -38,6 +39,7 @@ use crate::{
     skill::{Fade, Sections, count_near, sort_down, weigh},
 };
 use notes::Track;
+use steps::Step;
 
 /// What all skills are multiplied with.
 const ALL: f64 = 0.084375;
@@ -81,93 +83,191 @@ pub struct Difficulty {
 
 /// Works out how hard a map is.
 pub(crate) fn difficulty(map: &Beatmap, mods: &Mods) -> Difficulty {
-    let track = Track::new(map, mods);
-    let settings = mods.apply(map.settings, Mode::Taiko);
-    let convert = map.mode != Mode::Taiko;
-    let mut result = Difficulty {
-        mods: *mods,
-        settings,
-        convert,
-        stars: 0.0,
-        max_combo: track.notes.iter().filter(|note| note.is_hit()).count() as u32,
-        rhythm: 0.0,
-        reading: 0.0,
-        colour: 0.0,
-        stamina: 0.0,
-        mono_stamina: 0.0,
-        consistency: 0.0,
-        hard_stamina_notes: 0.0,
-    };
-    if track.notes.is_empty() {
-        return result;
+    let mut course = Course::new(map, mods);
+    for step in &course.steps {
+        course.skills.add(step);
+    }
+    course.skills.finish(course.base, &course.notes)
+}
+
+/// A map while it is rated.
+pub(crate) struct Course {
+    /// What is known without looking at the notes.
+    base: Difficulty,
+    notes: Vec<Note>,
+    steps: Vec<Step>,
+    skills: Skills,
+}
+
+/// All skills while they go through the map.
+#[derive(Clone)]
+struct Skills {
+    convert: bool,
+    slow: Fade,
+    fast: Fade,
+    rhythm: Skill,
+    reading: Skill,
+    colour: Skill,
+    stamina: Skill,
+    /// Stamina again, but only for hits of one colour.
+    one_colour: Sections,
+    single: f64,
+    seen: f64,
+    last_time: f64,
+}
+
+/// One skill while it goes through the map.
+#[derive(Clone)]
+struct Skill {
+    now: f64,
+    sections: Sections,
+    all: Vec<f64>,
+}
+
+impl Course {
+    /// The map before its first step.
+    pub fn new(map: &Beatmap, mods: &Mods) -> Self {
+        let track = Track::new(map, mods);
+        let settings = mods.apply(map.settings, Mode::Taiko);
+        let convert = map.mode != Mode::Taiko;
+        let base = Difficulty {
+            mods: *mods,
+            settings,
+            convert,
+            stars: 0.0,
+            max_combo: 0,
+            rhythm: 0.0,
+            reading: 0.0,
+            colour: 0.0,
+            stamina: 0.0,
+            mono_stamina: 0.0,
+            consistency: 0.0,
+            hard_stamina_notes: 0.0,
+        };
+        let first = track.notes.first().map_or(0.0, |first| first.time);
+        let rate = mods.rate_between(first, track.notes.iter().map(Note::end).fold(f64::MIN, f64::max));
+        let steps = steps::steps(&track, map, settings.slider_speed, rate, 2.0 * great_window(settings.od) / rate);
+        let new = || Skill { now: 0.0, sections: Sections::new(400.0), all: Vec::with_capacity(steps.len()) };
+        let skills = Skills {
+            convert,
+            slow: Fade::new(0.4),
+            fast: Fade::new(0.8),
+            rhythm: new(),
+            reading: new(),
+            colour: new(),
+            stamina: new(),
+            one_colour: Sections::new(400.0),
+            single: 0.0,
+            seen: 0.0,
+            last_time: 0.0,
+        };
+        Self { base, notes: track.notes, steps, skills }
+    }
+}
+
+impl gradual::Course for Course {
+    fn objects(&self) -> usize {
+        self.notes.len()
     }
 
-    let rate = mods.rate_between(track.notes[0].time, track.notes.iter().map(Note::end).fold(f64::MIN, f64::max));
-    let steps = steps::steps(&track, map, settings.slider_speed, rate, 2.0 * great_window(settings.od) / rate);
-    let (mut slow, mut fast) = (Fade::new(0.4), Fade::new(0.8));
-    let new = || Skill { now: 0.0, sections: Sections::new(400.0), all: Vec::with_capacity(steps.len()) };
-    let (mut rhythm, mut reading, mut colour, mut stamina) = (new(), new(), new(), new());
-    let mut one_colour = Sections::new(400.0);
-    let (mut seen, mut single, mut last_time) = (0.0, 0.0, 0.0);
-    for step in &steps {
-        for skill in [&mut rhythm, &mut reading, &mut stamina] {
-            skill.sections.go_to(step.time, |time| skill.now * slow.after(time - last_time));
+    fn object_end(&self, object: usize) -> f64 {
+        self.notes[object].end()
+    }
+
+    fn steps(&self) -> usize {
+        self.steps.len()
+    }
+
+    fn step_time(&self, step: usize) -> f64 {
+        self.notes[step + 2].time
+    }
+
+    fn step_end(&self, step: usize) -> f64 {
+        self.notes[step + 2].end()
+    }
+
+    fn add(&mut self, step: usize) {
+        self.skills.add(&self.steps[step]);
+    }
+
+    fn now(&self) -> Vec<(gradual::Skill, f64)> {
+        let Skills { rhythm, reading, colour, stamina, .. } = &self.skills;
+        vec![
+            (gradual::Skill::Rhythm, rhythm.now),
+            (gradual::Skill::Reading, reading.now),
+            (gradual::Skill::Colour, colour.now),
+            (gradual::Skill::Stamina, stamina.now),
+        ]
+    }
+
+    fn difficulty(&self, objects: usize) -> crate::Difficulty {
+        crate::Difficulty::Taiko(self.skills.clone().finish(self.base, &self.notes[..objects]))
+    }
+}
+
+impl Skills {
+    /// Rates a step.
+    fn add(&mut self, step: &Step) {
+        let Self { slow, fast, rhythm, reading, colour, stamina, last_time, .. } = self;
+        for skill in [&mut *rhythm, &mut *reading, &mut *stamina] {
+            skill.sections.go_to(step.time, |time| skill.now * slow.after(time - *last_time));
         }
-        colour.sections.go_to(step.time, |time| colour.now * fast.after(time - last_time));
-        one_colour.go_to(step.time, |_| 0.0);
-        last_time = step.time;
+        colour.sections.go_to(step.time, |time| colour.now * fast.after(time - *last_time));
+        self.one_colour.go_to(step.time, |_| 0.0);
+        *last_time = step.time;
 
         let left = slow.after(step.delta);
         rhythm.add(left, step.rhythm * logistic(step.stamina - 0.5, 1.0 / 15.0, 50.0, 1.0));
         let mut read = 0.0;
         if step.hit {
-            seen = seen * (logistic(step.in_streak, 4.0, -1.0 / 25.0, 0.5) + 0.5) * 0.4 + step.reading;
-            read = seen;
+            self.seen = self.seen * (logistic(step.in_streak, 4.0, -1.0 / 25.0, 0.5) + 0.5) * 0.4 + step.reading;
+            read = self.seen;
         }
         reading.add(left, read);
         colour.add(fast.after(step.delta), step.colour * 0.12);
-        single = single * left + step.stamina * 1.1;
-        one_colour.add(logistic_exp(-(step.in_streak - 10.0) / 2.0, single));
-        let long = if convert { 1.0 } else { 1.0 + 0.5 * progress(step.in_streak, 5.0, 20.0) };
+        self.single = self.single * left + step.stamina * 1.1;
+        self.one_colour.add(logistic_exp(-(step.in_streak - 10.0) / 2.0, self.single));
+        let long = if self.convert { 1.0 } else { 1.0 + 0.5 * progress(step.in_streak, 5.0, 20.0) };
         stamina.add(left, step.stamina * 1.1 * long);
     }
 
-    let skills = [rhythm, reading, colour, stamina].map(|skill| (skill.sections.finish(), skill.all));
-    let values = [0, 1, 2, 3].map(|i| weigh(skills[i].0.clone(), 0.9));
-    let by = [values[0] * RHYTHM, values[1] * READING, values[2] * COLOUR, values[3] * STAMINA];
-    let ratio = weigh(one_colour.finish(), 0.9) * STAMINA / by[3];
-    result.mono_stamina = if by[3] == 0.0 { 1.0 } else { ratio * ratio * ratio * ratio * ratio };
-    let top = values[3] * (1.0 - 0.9);
-    result.hard_stamina_notes = if top == 0.0 { skills[3].1.len() as f64 } else { count_near(&skills[3].1, top) };
+    /// Adds everything up, as if the map had only these notes.
+    fn finish(self, mut result: Difficulty, notes: &[Note]) -> Difficulty {
+        result.max_combo = notes.iter().filter(|note| note.is_hit()).count() as u32;
+        if notes.is_empty() {
+            return result;
+        }
+        let skills = [self.rhythm, self.reading, self.colour, self.stamina].map(|skill| (skill.sections.finish(), skill.all));
+        let values = [0, 1, 2, 3].map(|i| weigh(skills[i].0.clone(), 0.9));
+        let by = [values[0] * RHYTHM, values[1] * READING, values[2] * COLOUR, values[3] * STAMINA];
+        let ratio = weigh(self.one_colour.finish(), 0.9) * STAMINA / by[3];
+        result.mono_stamina = if by[3] == 0.0 { 1.0 } else { ratio * ratio * ratio * ratio * ratio };
+        let top = values[3] * (1.0 - 0.9);
+        result.hard_stamina_notes = if top == 0.0 { skills[3].1.len() as f64 } else { count_near(&skills[3].1, top) };
 
-    let pattern = pow(by[3] * by[2], 0.10);
-    let long = 1.0 + 0.15 * progress(result.hard_stamina_notes, 1000.0, 1555.0);
-    let relax = mods.has(Mod::Relax);
-    let together = |[rhythm, reading, colour, stamina]: [&[f64]; 4]| -> Vec<f64> {
-        let peak = |i: usize| {
-            let colour = if relax { 0.0 } else { colour[i] * COLOUR };
-            let mut stamina = stamina[i] * STAMINA * long;
-            if convert || relax {
-                stamina /= 1.5;
-            }
-            norm(2.0, &[norm(1.5, &[colour, stamina]), rhythm[i] * RHYTHM * pattern, reading[i] * READING])
+        let pattern = pow(by[3] * by[2], 0.10);
+        let long = 1.0 + 0.15 * progress(result.hard_stamina_notes, 1000.0, 1555.0);
+        let relax = result.mods.has(Mod::Relax);
+        let together = |[rhythm, reading, colour, stamina]: [&[f64]; 4]| -> Vec<f64> {
+            let peak = |i: usize| {
+                let colour = if relax { 0.0 } else { colour[i] * COLOUR };
+                let mut stamina = stamina[i] * STAMINA * long;
+                if result.convert || relax {
+                    stamina /= 1.5;
+                }
+                norm(2.0, &[norm(1.5, &[colour, stamina]), rhythm[i] * RHYTHM * pattern, reading[i] * READING])
+            };
+            (0..colour.len()).map(peak).filter(|peak| *peak > 0.0).collect()
         };
-        (0..colour.len()).map(peak).filter(|peak| *peak > 0.0).collect()
-    };
-    let peaks = weigh(together([0, 1, 2, 3].map(|i| &skills[i].0[..])), 0.9);
-    result.stars = 10.43 * (peaks * 1.4 / 8.0 + 1.0).ln();
-    result.consistency = consistency(peaks, &together([0, 1, 2, 3].map(|i| &skills[i].1[..])));
-    let sum = by[0] + by[1] + by[2] + by[3];
-    let per_skill = if sum > 0.0 { result.stars / sum } else { 0.0 };
-    [result.rhythm, result.reading, result.colour, result.stamina] = by.map(|skill| skill * per_skill);
-    result
-}
-
-/// One skill while it goes through the map.
-struct Skill {
-    now: f64,
-    sections: Sections,
-    all: Vec<f64>,
+        let peaks = weigh(together([0, 1, 2, 3].map(|i| &skills[i].0[..])), 0.9);
+        let consistency = consistency(peaks, &together([0, 1, 2, 3].map(|i| &skills[i].1[..])));
+        result.stars = 10.43 * (peaks * 1.4 / 8.0 + 1.0).ln();
+        result.consistency = consistency;
+        let sum = by[0] + by[1] + by[2] + by[3];
+        let per_skill = if sum > 0.0 { result.stars / sum } else { 0.0 };
+        [result.rhythm, result.reading, result.colour, result.stamina] = by.map(|skill| skill * per_skill);
+        result
+    }
 }
 
 impl Skill {
