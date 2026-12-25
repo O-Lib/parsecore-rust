@@ -71,6 +71,17 @@ impl Section {
     }
 }
 
+/// A short whole number. Nearly all numbers of a map are, and this is much faster than reading any kind of number.
+fn short(text: &str) -> Read<i32> {
+    let (minus, digits) = text.strip_prefix('-').map_or((false, text), |digits| (true, digits));
+    if digits.is_empty() || digits.len() > 9 {
+        return None;
+    }
+    let number = digits.bytes().try_fold(0, |number, byte| byte.is_ascii_digit().then(|| number * 10 + i32::from(byte - b'0')))?;
+    // Zero can have a minus, but not as a whole number.
+    if minus { Some(-number).filter(|number| *number != 0) } else { Some(number) }
+}
+
 /// A number in double precision that isn't larger than `most`.
 fn double(text: &str, most: f64) -> Read<f64> {
     maybe_nan(text, most).filter(|number| !number.is_nan())
@@ -78,24 +89,46 @@ fn double(text: &str, most: f64) -> Read<f64> {
 
 /// Like [`double`], but it may be "not a number". Some maps use that for sliders without ticks.
 fn maybe_nan(text: &str, most: f64) -> Read<f64> {
-    text.trim().parse().ok().filter(|number: &f64| number.is_nan() || number.abs() <= most)
+    let number = short(text).map_or_else(|| text.trim().parse().ok(), |number| Some(f64::from(number)));
+    number.filter(|number| number.is_nan() || number.abs() <= most)
 }
 
 /// A number in single precision that isn't larger than `most`.
 fn single(text: &str, most: f64) -> Read<f32> {
-    text.trim().parse().ok().filter(|number: &f32| f64::from(number.abs()) <= most)
+    // Up to 2^24 every whole number is exact in single precision.
+    let exact = short(text).filter(|number| number.abs() <= 1 << 24);
+    let number = exact.map_or_else(|| text.trim().parse().ok(), |number| Some(number as f32));
+    number.filter(|number| f64::from(number.abs()) <= most)
 }
 
 /// A whole number.
 fn whole(text: &str) -> Read<i32> {
-    text.trim().parse().ok().filter(|number| *number != i32::MIN)
+    short(text).or_else(|| text.trim().parse().ok().filter(|number| *number != i32::MIN))
+}
+
+/// Splits a text at every one of these bytes, which have to be ASCII. The pieces of a map are so short that looking at each
+/// byte once is the fastest way.
+fn pieces(text: &str, is_border: impl Fn(u8) -> bool) -> impl Iterator<Item = &str> {
+    let mut rest = Some(text);
+    std::iter::from_fn(move || {
+        let text = rest?;
+        match text.bytes().position(&is_border) {
+            Some(end) => {
+                rest = Some(&text[end + 1..]);
+                Some(&text[..end])
+            }
+            None => rest.take(),
+        }
+    })
 }
 
 /// Reads a whole file, line by line.
 pub(super) fn read(text: &str) -> Beatmap {
     let mut reader = Reader::default();
     let mut section = Section::General;
-    let mut lines = text.trim_start_matches('\u{feff}').split(['\n', '\r']).filter(|line| !line.trim_start().is_empty()).peekable();
+    let mut lines = pieces(text.trim_start_matches('\u{feff}'), |byte| matches!(byte, b'\n' | b'\r'))
+        .filter(|line| !line.trim_start().is_empty())
+        .peekable();
     if let Some(version) = lines.peek().and_then(|line| line.trim().strip_prefix("osu file format v")) {
         reader.map.format = whole(version).unwrap_or(14);
         lines.next();
@@ -107,6 +140,8 @@ pub(super) fn read(text: &str) -> Beatmap {
         }
         let line = match section {
             Section::Metadata => line,
+            // Looking for a single letter first is faster, and most lines don't have it.
+            _ if !line.contains('/') => line,
             _ => line.find("//").filter(|at| *at > 0).map_or(line, |at| &line[..at]),
         }
         .trim_end();
@@ -161,9 +196,10 @@ struct Reader {
     speed: Pending<Speed>,
     effect: Pending<Effect>,
     sounds: Pending<SoundSet>,
-    /// Kept, so that not every slider needs new memory.
+    // Kept, so that not every slider needs new memory.
     points: Vec<Point>,
     curves: Vec<(Curve, usize)>,
+    named_sounds: Vec<Sound>,
 }
 
 impl Reader {
@@ -344,7 +380,7 @@ impl Reader {
     fn object(&mut self, line: &str) -> Read {
         let mut parts = [""; 11];
         let mut count = 0;
-        for (place, part) in parts.iter_mut().zip(line.split(',')) {
+        for (place, part) in parts.iter_mut().zip(pieces(line, |byte| byte == b',')) {
             *place = part;
             count += 1;
         }
@@ -367,19 +403,24 @@ impl Reader {
             let wanted = if count > 7 { Some(double(parts[7], FARTHEST)?).filter(|length| *length > 0.0) } else { None };
             sound.read(parts[10], true)?;
             sound.bits = sound_bits;
+            let mut sounds = take(&mut self.named_sounds);
+            sounds.clear();
             // Only the sounds that are named, or a short line could ask for a lot of memory.
-            let named = parts[8].split('|').count().max(parts[9].split('|').count());
-            let mut sounds = vec![sound.clone(); named.min(repeats as usize + 2)];
-            for (sound, text) in sounds.iter_mut().zip(parts[9].split('|')) {
-                sound.read(text, false)?;
-            }
-            if !parts[8].is_empty() {
-                for (sound, text) in sounds.iter_mut().zip(parts[8].split('|')) {
-                    sound.bits = whole(text).unwrap_or(0) as u8;
+            let (mut bits_of, mut banks_of) = (parts[8].split('|'), parts[9].split('|'));
+            while sounds.len() < repeats as usize + 2 {
+                let (bits, banks) = (bits_of.next(), banks_of.next());
+                if bits.is_none() && banks.is_none() {
+                    break;
                 }
+                let mut one = sound.clone();
+                one.read(banks.unwrap_or(""), false)?;
+                if let Some(bits) = bits.filter(|_| !parts[8].is_empty()) {
+                    one.bits = whole(bits).unwrap_or(0) as u8;
+                }
+                sounds.push(one);
             }
             let path = Path::new(self.nodes(parts[5], at)?, wanted);
-            if path.length().abs() <= 1e-7 {
+            if path.is_point() {
                 sounds.resize(repeats as usize + 2, sound.clone());
                 sounds.drain(1..sounds.len() - 1);
                 repeats = 0;
@@ -387,7 +428,9 @@ impl Reader {
             while sounds.last() == Some(&sound) {
                 sounds.pop();
             }
-            Kind::Slider(Box::new(Slider { path, repeats, velocity: 1.0, ticks: true, pace: 1.0, sounds }))
+            let slider = Slider { path, repeats, velocity: 1.0, ticks: true, pace: 1.0, sounds: Vec::from_iter(sounds.drain(..)) };
+            self.named_sounds = sounds;
+            Kind::Slider(Box::new(slider))
         } else if bits & 8 != 0 {
             let length = (double(parts[5], MOST)? + self.offset - time).max(0.0);
             sound.read(parts[6], false)?;
@@ -435,14 +478,14 @@ impl Reader {
         let (mut points, mut curves) = (take(&mut self.points), take(&mut self.curves));
         points.clear();
         curves.clear();
-        for part in text.split('|').filter(|part| !part.is_empty()) {
+        for part in pieces(text, |byte| byte == b'|').filter(|part| !part.is_empty()) {
             if part.starts_with(|first: char| first.is_ascii_alphabetic()) {
                 curves.push((curve_named(part), points.len()));
                 if points.is_empty() {
                     points.push(Point::default());
                 }
             } else {
-                let mut numbers = part.split(':');
+                let mut numbers = pieces(part, |byte| byte == b':');
                 points.push(self.point(numbers.next()?, numbers.next()?)? - head);
             }
         }
@@ -532,7 +575,7 @@ impl Sound {
         if text.is_empty() {
             return Some(());
         }
-        let mut parts = text.split(':');
+        let mut parts = pieces(text, |byte| byte == b':');
         self.bank = Bank::from_number(whole(parts.next()?)?);
         let addition = parts.next().map_or(Some(0), whole)?;
         self.addition = if addition == 0 { self.bank } else { Bank::from_number(addition) };
