@@ -27,6 +27,7 @@ use std::collections::VecDeque;
 use crate::math::{add_up, logistic, pow};
 
 /// Remembers the last answers to a slow question. Rhythms repeat, so there are only a few different ones.
+#[derive(Clone)]
 pub(crate) struct Known([(f64, f64); 16]);
 
 impl Known {
@@ -47,6 +48,7 @@ impl Known {
 }
 
 /// How much is left of a strain after some time.
+#[derive(Clone)]
 pub(crate) struct Fade {
     base: f64,
     known: Known,
@@ -65,6 +67,7 @@ impl Fade {
 }
 
 /// The highest strain of every section of the map.
+#[derive(Clone)]
 pub(crate) struct Sections {
     length: f64,
     end: f64,
@@ -132,6 +135,7 @@ pub(crate) struct Peak {
 }
 
 /// Like [`Sections`], but a section starts anew with every note that is harder than the ones before it.
+#[derive(Clone)]
 pub(crate) struct Stretches {
     begin: f64,
     end: f64,
