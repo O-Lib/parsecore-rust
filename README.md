@@ -15,22 +15,22 @@
 
 ### Overview
 
-ParseCore-Rust reads `.osu` beatmaps, writes them back out, and works out star ratings and performance points for all four
-game modes: osu!, taiko, catch and mania, including converts and the full mod system.
+ParseCore-Rust reads and writes `.osu` beatmaps and calculates star ratings and performance points for all four game
+modes: osu!, taiko, catch and mania, including converts and the full mod system.
 
-The values are **bit for bit identical** to the ones the game awards, down to the last digit of the last number. It can do
-what [ParseCore for Python](https://github.com/O-Lib/parsecore) and
-[ParseCore-JS](https://github.com/O-Lib/parsecore-js) can do, with a design of its own: one type for a map, one call for
-the stars.
+The values are **bit for bit identical** to the ones the game awards. The library can do what
+[ParseCore for Python](https://github.com/O-Lib/parsecore) and
+[ParseCore-JS](https://github.com/O-Lib/parsecore-js) can do, but has its own design with one type for a map and one
+call for the stars.
 
 ### Features
 
-* **Everything in one call.** Read a map, name the mods, ask for the stars.
-* **All four modes,** also for maps that were made for osu!, with all mods and their settings.
-* **Old and new scores.** A score from before lazer tells by its points how often the combo broke.
-* **Small and fast.** About 6,200 lines of code, no dependencies, no `unsafe`. Most maps take about a millisecond.
-* **Safe with files from strangers.** Broken lines are left out, and maps that are built to keep a server busy can be
-  recognised.
+* Read a map, pick the mods and get the stars with one call.
+* Use all four modes, also for maps that were made for osu!, with all mods and their settings.
+* Rate old and new scores. For scores from before lazer, ParseCore uses the points to work out how often the combo
+  broke.
+* It has about 6,200 lines of code, no dependencies and no `unsafe`. Most maps take about a millisecond.
+* It skips broken lines in a file and can recognise maps that are built to keep a server busy.
 
 ### Installation
 
@@ -40,7 +40,7 @@ ParseCore needs Rust 1.88 or newer.
 cargo add parsecore
 ```
 
-Until the first release is on crates.io, or for the newest state:
+Until the first release is on crates.io, or if you want the newest version:
 
 ```bash
 cargo add --git https://github.com/O-Lib/parsecore-rust
@@ -71,9 +71,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Want to try it without writing code? `cargo run --release --example pp -- map.osu HDDT`
+To try it without writing code, run `cargo run --release --example pp -- map.osu HDDT`.
 
-For another mode, name another mode. The difficulty can be kept: it is all that is needed for any number of scores.
+For another mode, pass a different `Mode`. You can keep the difficulty and use it for as many scores as you like.
 
 #### All the details
 
@@ -129,11 +129,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-If strangers can send you maps, ask `map.is_extreme()` before you rate one.
+If strangers can send you maps, check `map.is_extreme()` before you rate one.
 
 ### Accuracy
 
-Every value was compared with the game itself, osu! 2026.1204.0, without any rounding:
+We compared every value with the game itself, osu! 2026.1204.0, without any rounding:
 
 | | Compared | Different |
 |---|---|---|
@@ -142,18 +142,19 @@ Every value was compared with the game itself, osu! 2026.1204.0, without any rou
 | notes in every mode, and hit windows | 1,962 maps with mods | 0 |
 | maps that were read, written and read again | 254 real maps | 0 |
 
-Another 238,143 maps were broken on purpose. None of them made ParseCore panic or hang. A smaller part of all this runs
-with `cargo test`, on made-up maps, because real ones belong to their mappers.
+We also broke another 238,143 maps on purpose, and none of them made ParseCore panic or hang. `cargo test` runs a smaller
+part of all this on made-up maps, because real ones belong to their mappers.
 
-`pow`, `sin` and the like come from the operating system, and Linux and macOS round a few of them differently than
-Windows. There the last digits can differ, for the game as well as for ParseCore.
+`pow`, `sin` and similar functions come from the operating system. Linux and macOS round a few of them differently than
+Windows, so the last digits can differ there, in the game as well as in ParseCore.
 
-A map gives the same values no matter how the library is built. That isn't a given: compilers like to swap `0.125^x`
-for a faster formula that rounds differently.
+You get the same values no matter how you build the library. Compilers like to swap `0.125^x` for a faster formula that
+rounds differently, so ParseCore stops them from doing that.
 
 ### Speed
 
-Compared with our first Rust version, the average of 162 to 240 real maps, reading the file included:
+This is how it compares with our first Rust version. The times are averages of 162 to 240 real maps and include reading
+the file:
 
 | | Before | Now | | Memory before | Memory now |
 |---|---|---|---|---|---|
@@ -163,7 +164,7 @@ Compared with our first Rust version, the average of 162 to 240 real maps, readi
 | catch | 3.96 ms | 0.40 ms | 10x | 8.6 MB | 1.0 MB |
 | mania | 15.04 ms | 0.93 ms | 16x | 43.5 MB | 3.6 MB |
 
-The memory is the most that one map needed. `cargo bench` measures a made-up map on your machine.
+The memory columns show the most that one map needed. To measure a made-up map on your machine, run `cargo bench`.
 
 ### Coming from Python or JS
 
@@ -178,16 +179,16 @@ The memory is the most that one map needed. `cargo bench` measures a made-up map
 
 ### What it doesn't do
 
-Gameplay, skins and anything online. Storyboards are kept as text. Random and Target Practice are refused, because they
-change the map by chance.
+ParseCore doesn't handle gameplay, skins or anything online, and it only keeps storyboards as text. The mods Random and
+Target Practice return an error, because they change the map by chance.
 
 ### Contributing
 
-Please read [CONTRIBUTING.md](https://github.com/O-Lib/parsecore-rust/blob/master/CONTRIBUTING.md) first, and [CHANGELOG.md](https://github.com/O-Lib/parsecore-rust/blob/master/CHANGELOG.md) for what is new. To report a security issue, see [SECURITY.md](https://github.com/O-Lib/parsecore-rust/blob/master/SECURITY.md).
+Please read [CONTRIBUTING.md](https://github.com/O-Lib/parsecore-rust/blob/master/CONTRIBUTING.md) first. You can see what's new in [CHANGELOG.md](https://github.com/O-Lib/parsecore-rust/blob/master/CHANGELOG.md). To report a security issue, see [SECURITY.md](https://github.com/O-Lib/parsecore-rust/blob/master/SECURITY.md).
 
 ### Licence
 
-MIT, see [LICENSE](https://github.com/O-Lib/parsecore-rust/blob/master/LICENSE). Formulas and constants come from osu!, see [THIRD_PARTY.md](https://github.com/O-Lib/parsecore-rust/blob/master/THIRD_PARTY.md). ParseCore is
+MIT, see [LICENSE](https://github.com/O-Lib/parsecore-rust/blob/master/LICENSE). The formulas and constants come from osu!, see [THIRD_PARTY.md](https://github.com/O-Lib/parsecore-rust/blob/master/THIRD_PARTY.md). ParseCore is
 not affiliated with ppy.
 
 ### Contributors
