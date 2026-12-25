@@ -47,9 +47,9 @@ def _template_check(cfg: dict, body: str) -> Result:
     summary = re.search(r"## Summary([\s\S]*?)(\n#|\n---|$)", body)
     text = re.sub(r"<!--[\s\S]*?-->", "", summary.group(1) if summary else "")
     if len(text.replace("Closes #", "").strip()) < 10:
-        problems.append("summary missing")
+        problems.append("the summary is missing or too short")
     if not re.search(r"- \[x\]", body, re.IGNORECASE):
-        problems.append("no Type of Change ticked")
+        problems.append("no type of change is ticked")
     ok = not problems
     message = cfg["pass"] if ok else f"{cfg['fail']} ({', '.join(problems)})"
     return Result("PR template", "pass" if ok else "fail", cfg["blocking"], message)
@@ -174,7 +174,7 @@ def verdict(results: list[Result]) -> str:
 
 
 def render_comment(cfg: dict, results: list[Result]) -> str:
-    """Build the sticky review comment. Plain, professional, no emoji."""
+    """Build the sticky review comment. Plain and friendly, no emoji."""
     tpl = cfg["templates"]
     outcome = verdict(results)
     verdict_text = {"fail": tpl["verdict_fail"], "warn": tpl["verdict_warn"],
@@ -187,7 +187,7 @@ def render_comment(cfg: dict, results: list[Result]) -> str:
     fixes = [r for r in results if r.status == "fail"]
     fix_block = ""
     if fixes:
-        items = "\n".join(f"- **{r.name}** {r.message}" for r in fixes)
+        items = "\n".join(f"- **{r.name}:** {r.message}" for r in fixes)
         fix_block = f"\n\n### Required fixes\n\n{items}"
 
     return "\n".join([
