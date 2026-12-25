@@ -33,7 +33,7 @@ use crate::{
     classic::{ClassicScore, Tally, old_stars},
     gradual,
     map::{Beatmap, Mode, Settings},
-    math::{add_up, between, logistic, logistic_exp, norm, pow, progress},
+    math::{add_up, between, logistic, logistic_exp, pow, progress},
     mods::{Mod, Mods},
     score::{Hits, Score},
     skill::{Fade, Sections, count_near, sort_down, weigh},
@@ -98,6 +98,9 @@ pub(crate) struct Course {
     steps: Vec<Step>,
     skills: Skills,
 }
+
+/// So many moments are added up at once. A processor is much faster if it can do the same step for many side by side.
+const AT_ONCE: usize = 32;
 
 /// All skills while they go through the map.
 #[derive(Clone)]
@@ -217,7 +220,7 @@ impl Skills {
         *last_time = step.time;
 
         let left = slow.after(step.delta);
-        rhythm.add(left, step.rhythm * logistic(step.stamina - 0.5, 1.0 / 15.0, 50.0, 1.0));
+        rhythm.add(left, step.rhythm);
         let mut read = 0.0;
         if step.hit {
             self.seen = self.seen * (logistic(step.in_streak, 4.0, -1.0 / 25.0, 0.5) + 0.5) * 0.4 + step.reading;
@@ -248,16 +251,25 @@ impl Skills {
         let pattern = pow(by[3] * by[2], 0.10);
         let long = 1.0 + 0.15 * progress(result.hard_stamina_notes, 1000.0, 1555.0);
         let relax = result.mods.has(Mod::Relax);
+        let less = if result.convert || relax { 1.5 } else { 1.0 };
         let together = |[rhythm, reading, colour, stamina]: [&[f64]; 4]| -> Vec<f64> {
-            let peak = |i: usize| {
-                let colour = if relax { 0.0 } else { colour[i] * COLOUR };
-                let mut stamina = stamina[i] * STAMINA * long;
-                if result.convert || relax {
-                    stamina /= 1.5;
+            let mut peaks = Vec::with_capacity(colour.len());
+            for start in (0..colour.len()).step_by(AT_ONCE) {
+                let mut sums = [0.0; AT_ONCE];
+                let sums = &mut sums[..AT_ONCE.min(colour.len() - start)];
+                for (sum, i) in sums.iter_mut().zip(start..) {
+                    let colour = if relax { 0.0 } else { colour[i] * COLOUR };
+                    *sum = pow(colour, 1.5) + pow(stamina[i] * STAMINA * long / less, 1.5);
                 }
-                norm(2.0, &[norm(1.5, &[colour, stamina]), rhythm[i] * RHYTHM * pattern, reading[i] * READING])
-            };
-            (0..colour.len()).map(peak).filter(|peak| *peak > 0.0).collect()
+                for sum in &mut *sums {
+                    *sum = pow(*sum, 1.0 / 1.5);
+                }
+                for (sum, i) in sums.iter_mut().zip(start..) {
+                    *sum = pow(*sum, 2.0) + pow(rhythm[i] * RHYTHM * pattern, 2.0) + pow(reading[i] * READING, 2.0);
+                }
+                peaks.extend(sums.iter().map(|sum| pow(*sum, 0.5)).filter(|peak| *peak > 0.0));
+            }
+            peaks
         };
         let peaks = weigh(together([0, 1, 2, 3].map(|i| &skills[i].0[..])), 0.9);
         let consistency = consistency(peaks, &together([0, 1, 2, 3].map(|i| &skills[i].1[..])));
@@ -285,8 +297,13 @@ fn consistency(peaks: f64, notes: &[f64]) -> f64 {
         return 0.0;
     }
     let mut hardest = notes.to_vec();
+    let few = 1 + notes.len() / 20;
+    if few < notes.len() {
+        // Only the hardest ones have to be in order.
+        hardest.select_nth_unstable_by(few, |a, b| b.total_cmp(a));
+        hardest.truncate(few);
+    }
     sort_down(&mut hardest);
-    hardest.truncate(1 + notes.len() / 20);
     let top = add_up(hardest.iter().copied()) / hardest.len() as f64;
     add_up(notes.iter().copied()) / (top * notes.len() as f64)
 }
