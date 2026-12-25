@@ -551,7 +551,7 @@ impl Mods {
         }
         if self.has(Mod::Adjust) {
             map.cs = self.cs.unwrap_or(map.cs);
-            map.ar = self.ar.unwrap_or(map.ar);
+            map.ar = self.ar.map_or(map.ar, |ar| if mode == Mode::Osu { ar } else { ar.max(0.0) });
             map.od = self.od.unwrap_or(map.od);
             map.hp = self.hp.unwrap_or(map.hp);
             if let (Mode::Taiko, Some(scroll)) = (mode, self.scroll) {
