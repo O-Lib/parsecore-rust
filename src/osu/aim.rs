@@ -22,12 +22,14 @@
 
 //! How hard it is to get the cursor to the notes.
 
+use std::mem::take;
+
 use super::{
     notes::RADIUS,
     steps::{DIAMETER, Step, Steps},
 };
 use crate::{
-    math::{add_up, cos_until, logistic, logistic_exp, mix, norm, pow, progress, smooth, smoother, to_bpm, within},
+    math::{add_up, cos_until, logistic, logistic_exp, mix, pow, progress, smooth, smoother, to_bpm, within},
     mods::{Mod, Mods},
     skill::{Fade, Known, Peak, Stretches, count_near},
 };
@@ -47,6 +49,35 @@ pub(super) struct Aim {
     fade: Fade,
     /// A bonus for fast notes.
     tempo: Known,
+    /// Powers of the agility. Far jumps to the same rhythm all need the same.
+    agilities: Known,
+    /// Notes that aren't part of the strain yet, and what players can choose from to get to them.
+    waiting: Vec<Waiting>,
+    choices: Vec<Choice>,
+}
+
+/// A note that isn't part of the strain yet.
+#[derive(Clone, Copy)]
+struct Waiting {
+    time: f64,
+    slider: bool,
+    /// What is left of the strain before.
+    left: f64,
+    /// The places of its choices, with sliders and without. There is none if nothing has to be aimed.
+    choices: [Option<usize>; 2],
+}
+
+/// Players jump to a note or flow through it. This is how hard both are.
+#[derive(Clone, Copy)]
+struct Choice {
+    snap: f64,
+    /// A [`part`] already.
+    agility: f64,
+    flow: f64,
+    /// How far the note is from being stacked, which makes flowing harder.
+    stacked: f64,
+    jumps: f64,
+    value: f64,
 }
 
 /// One strain of aiming. There is one with sliders and one without.
@@ -70,9 +101,13 @@ struct Reach {
 }
 
 impl Aim {
+    /// So many notes are finished at once. The formulas are long chains of powers, where every step waits for the one before.
+    /// A processor is much faster if it can do the same step for many notes side by side.
+    const AT_ONCE: usize = 32;
+
     /// Everything about aiming that is the same for the whole map.
     pub fn new(mods: &Mods, steps: &Steps) -> Self {
-        let count = steps.list.len();
+        let count = steps.count;
         Self {
             with_sliders: Strain::new(count),
             heads_only: Strain::new(count),
@@ -85,23 +120,26 @@ impl Aim {
             small_root: steps.small.sqrt(),
             fade: Fade::new(0.2),
             tempo: Known::new(),
+            agilities: Known::new(),
+            waiting: Vec::with_capacity(Self::AT_ONCE),
+            choices: Vec::with_capacity(2 * Self::AT_ONCE),
         }
     }
 
     /// Rates the step at this place of the list.
     pub fn add(&mut self, steps: &Steps, i: usize) {
-        let step = &steps.list[i];
+        let step = &steps.near[i];
         let left = self.fade.after(step.gap);
-        let (mut with, mut without) = (0.0, 0.0);
+        let mut choices = [None; 2];
         if !self.off && !step.spinner {
             // The time that a strain needs to fade is the same as the one that makes a jump fast.
-            let mut agility = i.checked_sub(1).map_or(0.0, |last| steps.list[last].lazy_length) + step.lazy_jump;
+            let mut agility = i.checked_sub(1).map_or(0.0, |last| steps.near[last].lazy_length) + step.lazy_jump;
             agility = agility.min(DIAMETER * 1.2) / (DIAMETER * 1.2) * 1000.0 / step.gap;
             agility = agility * self.small_bonus * (1.0 / (1.0 - left)) * 2.35;
 
             // Without flow there is nothing to choose from.
-            if i > 1 && !steps.list[i - 1].spinner {
-                let last = &steps.list[i - 1];
+            if i > 1 && !steps.near[i - 1].spinner {
+                let last = &steps.near[i - 1];
                 let lazy = Reach {
                     distance: step.lazy_jump,
                     last_distance: last.lazy_jump,
@@ -111,37 +149,79 @@ impl Aim {
                 let plain = Reach { distance: step.jump, last_distance: last.jump, dragged: None, drag_speed: None };
                 let repetition = repetition(steps, i);
                 let overlap = if i > 2 { overlap(steps, i) } else { 1.0 };
-                let mut value = |reach: Reach| {
-                    let flow = self.flow(steps, i, reach, overlap) * 242.0;
-                    if flow == 0.0 {
-                        return 0.0;
-                    }
-                    let snap = self.snap(steps, i, reach, repetition) * 70.9;
-                    self.total(snap, agility, flow)
+                let agility = self.agilities.get(agility, || part(agility));
+                let mut choose = |reach: Reach| {
+                    let choice = self.choice(steps, i, reach, repetition, overlap, agility)?;
+                    self.choices.push(choice);
+                    Some(self.choices.len() - 1)
                 };
-                with = value(lazy);
-                without = if lazy == plain { with } else { value(plain) };
+                let with = choose(lazy);
+                choices = [with, if lazy == plain { with } else { choose(plain) }];
             }
         }
-        for (strain, value) in [(&mut self.with_sliders, with), (&mut self.heads_only, without)] {
-            strain.add(step, value, left, &mut self.fade, self.off);
+        self.waiting.push(Waiting { time: step.time, slider: step.slider, left, choices });
+        if self.waiting.len() == Self::AT_ONCE {
+            self.settle();
         }
     }
 
-    /// The difficulty of jumping from note to note.
-    fn snap(&mut self, steps: &Steps, i: usize, reach: Reach, repetition: f64) -> f64 {
-        let (step, last) = (&steps.list[i], &steps.list[i - 1]);
+    /// Adds all waiting notes to the strain.
+    pub fn settle(&mut self) {
+        let mut choices = take(&mut self.choices);
+        for choice in &mut choices {
+            choice.flow = pow(choice.flow, 1.45) * choice.stacked * 242.0;
+        }
+        for choice in &mut choices {
+            choice.jumps = part(choice.snap) + choice.agility;
+        }
+        for choice in &mut choices {
+            choice.jumps = whole(choice.jumps);
+        }
+        for choice in &mut choices {
+            choice.value = self.total(choice);
+        }
+        for note in &self.waiting {
+            for (strain, choice) in [&mut self.with_sliders, &mut self.heads_only].into_iter().zip(note.choices) {
+                strain.add(note, choice.map_or(0.0, |place| choices[place].value), &mut self.fade, self.off);
+            }
+        }
+        self.waiting.clear();
+        choices.clear();
+        self.choices = choices;
+    }
+
+    /// The strain with sliders and without, turned into their values.
+    pub fn finish(mut self) -> (Summary, Summary) {
+        self.settle();
+        (self.with_sliders.finish(), self.heads_only.finish())
+    }
+
+    /// How hard it is to jump to a note, and how hard to draw one line through all notes. Nothing if the notes are stacked.
+    fn choice(&mut self, steps: &Steps, i: usize, reach: Reach, repetition: f64, overlap: f64, agility: f64) -> Option<Choice> {
+        let (step, last) = (&steps.near[i], &steps.near[i - 1]);
         let Reach { distance, last_distance, .. } = reach;
+        let stacked = smoother(distance, 0.0, RADIUS);
+        if stacked == 0.0 {
+            return None;
+        }
         let speed = distance / step.gap;
         let dragged_speed = reach.dragged.map_or(speed, |dragged| speed.max(dragged / step.gap));
         let last_speed = last_distance / last.gap;
         let (short, long) = (step.gap.min(last.gap), step.gap.max(last.gap));
+
         let mut snap = dragged_speed * repetition;
+        let mut flow = dragged_speed * self.small_root;
+        let change = (long - short) / 50.0;
+        flow *= 1.0 + (change * change * change * change).min(0.25);
+        flow *= step.swing;
+        if !step.angle.is_nan() {
+            flow += dragged_speed * step.acute * overlap;
+        }
 
         if !step.angle.is_nan() && !last.angle.is_nan() {
             let slower = dragged_speed.min(last_speed);
             let mut acute = 0.0;
-            if long < 1.25 * short {
+            if step.acute != 0.0 && long < 1.25 * short {
                 acute = step.acute * (0.08 + 0.92 * (1.0 - step.acute.min(last.acute_cubed)));
                 acute *= slower * smoother(to_bpm(step.gap, 2.0), 300.0, 400.0) * smoother(distance, 0.0, DIAMETER * 2.0);
             }
@@ -153,7 +233,7 @@ impl Aim {
             }
             wide *= wide_speed.min(last_distance / last.slow_gap);
             if i > 2 {
-                let apart = (steps.list[i - 3].at - last.at).length();
+                let apart = (steps.near[i - 3].at - last.at).length();
                 if apart < 1.0 {
                     wide *= 1.0 - 0.55 * f64::from(1.0 - apart);
                 }
@@ -173,55 +253,21 @@ impl Aim {
             snap += wiggle * 1.02;
         }
 
-        if last_speed.max(dragged_speed) != 0.0 {
-            let changed = (last_speed - speed).abs();
-            let mut bonus = (DIAMETER * 1.25 / short).min(changed) * smooth(changed / last_speed.max(speed), 0.0, 1.0);
-            bonus *= (short / long) * (short / long);
-            snap += bonus * 0.9;
-        }
+        let changed = (last_speed - speed).abs();
+        let bonus = (DIAMETER * 1.25 / short).min(changed) * smooth(changed / last_speed.max(speed), 0.0, 1.0);
+        snap += bonus * ((short / long) * (short / long)) * 0.9;
+        flow += bonus * overlap * 0.52;
         if let Some(speed) = reach.drag_speed {
             snap += (if speed < 1.0 { speed } else { pow(speed, 0.75) }) * 1.5;
-        }
-        snap * steps.small * self.tempo.get(step.gap, || 1.0 / (1.0 - pow(0.03, pow(step.gap / 1000.0, 0.65))))
-    }
-
-    /// The difficulty of drawing one line through all notes.
-    fn flow(&self, steps: &Steps, i: usize, reach: Reach, overlap: f64) -> f64 {
-        let (step, last) = (&steps.list[i], &steps.list[i - 1]);
-        let Reach { distance, last_distance, .. } = reach;
-        let stacked = smoother(distance, 0.0, RADIUS);
-        if stacked == 0.0 {
-            return 0.0;
-        }
-        let speed = distance / step.gap;
-        let dragged_speed = reach.dragged.map_or(speed, |dragged| speed.max(dragged / step.gap));
-        let last_speed = last_distance / last.gap;
-        let (short, long) = (step.gap.min(last.gap), step.gap.max(last.gap));
-
-        let mut flow = dragged_speed * self.small_root;
-        let change = (long - short) / 50.0;
-        flow *= 1.0 + (change * change * change * change).min(0.25);
-        if !step.angle.is_nan() && !last.angle.is_nan() {
-            let turned = ((step.angle - last.angle).abs() / 2.0).sin() * 180.0 / (step.gap * 0.1);
-            flow *= 0.8 + (turned / 270.0).sqrt();
-        }
-        if !step.angle.is_nan() {
-            flow += dragged_speed * step.acute * overlap;
-        }
-        if last_speed.max(dragged_speed) != 0.0 {
-            let changed = (last_speed - speed).abs();
-            let bonus = (DIAMETER * 1.25 / short).min(changed);
-            flow += bonus * smooth(changed / last_speed.max(speed), 0.0, 1.0) * overlap * 0.52;
-        }
-        if let Some(speed) = reach.drag_speed {
             flow += speed;
         }
-        pow(flow, 1.45) * stacked
+        snap = snap * steps.small * self.tempo.get(step.gap, || 1.0 / (1.0 - pow(0.03, pow(step.gap / 1000.0, 0.65))));
+        Some(Choice { snap: snap * 70.9, agility, flow, stacked, jumps: 0.0, value: 0.0 })
     }
 
     /// Players choose between jumping and flowing, whatever is easier.
-    fn total(&self, snap: f64, agility: f64, flow: f64) -> f64 {
-        let mut jumps = norm(1.2, &[snap, agility]);
+    fn total(&self, choice: &Choice) -> f64 {
+        let Choice { snap, agility, mut flow, mut jumps, .. } = *choice;
         let ratio = flow / jumps;
         let chance = if ratio == 0.0 {
             0.0
@@ -230,9 +276,8 @@ impl Aim {
         } else {
             logistic_exp(-7.27 * ratio.ln(), 1.0)
         };
-        let mut flow = flow;
         if self.touch {
-            jumps = norm(1.2, &[pow(snap, 0.89), agility]);
+            jumps = whole(part(pow(snap, 0.89)) + agility);
         }
         if self.relax {
             jumps *= 0.75;
@@ -243,14 +288,30 @@ impl Aim {
     }
 }
 
+/// What a value adds to a sum of powers. [`whole`] turns the sum back, both together are the same as [`crate::math::norm`].
+fn part(value: f64) -> f64 {
+    if value == 0.0 { 0.0 } else { pow(value, 1.2) }
+}
+
+/// The way back from a sum of [`part`]s.
+fn whole(sum: f64) -> f64 {
+    pow(sum, 1.0 / 1.2)
+}
+
 /// How little a pattern repeats itself.
 fn repetition(steps: &Steps, i: usize) -> f64 {
-    let (step, last) = (&steps.list[i], &steps.list[i - 1]);
+    let (step, last) = (&steps.near[i], &steps.near[i - 1]);
     if step.angle.is_nan() || last.angle.is_nan() {
         return 1.0;
     }
+    let unstacked = smoother(step.lazy_jump, 0.0, DIAMETER);
+    let turned = cos_until(45.0, (step.angle - last.angle).abs() * unstacked);
+    let base = 1.0 - 0.15 * last.acute * turned;
+    if base == 1.0 {
+        return 1.0;
+    }
     let mut same = 0.0;
-    for before in steps.list[i.saturating_sub(6)..i].iter().rev() {
+    for before in steps.near[i.saturating_sub(6)..i].iter().rev() {
         if step.gap.max(before.gap) > 1.1 * step.gap.min(before.gap) {
             break;
         }
@@ -259,9 +320,6 @@ fn repetition(steps: &Steps, i: usize) -> f64 {
         }
     }
     let new = if same > 0.0 { (0.5 / same).min(1.0) } else { 1.0 };
-    let unstacked = smoother(step.lazy_jump, 0.0, DIAMETER);
-    let turned = cos_until(45.0, (step.angle - last.angle).abs() * unstacked);
-    let base = 1.0 - 0.15 * last.acute * turned;
     let total = base + (1.0 - base) * (new * new) * 0.5 * unstacked;
     total * total
 }
@@ -272,7 +330,7 @@ fn overlap(steps: &Steps, i: usize) -> f64 {
         let apart = (f64::from((a.at - b.at).length()) - steps.radius).max(0.0) / steps.radius;
         within(1.0 - apart * apart, 0.0, 1.0)
     };
-    let (now, last, older) = (&steps.list[i], &steps.list[i - 1], &steps.list[i - 2]);
+    let (now, last, older) = (&steps.near[i], &steps.near[i - 1], &steps.near[i - 2]);
     1.0 - covers(now, last) * covers(now, older) * covers(last, older)
 }
 
@@ -282,25 +340,24 @@ impl Strain {
         Self { now: 0.0, last_time: 0.0, stretches: Stretches::new(), all: Vec::with_capacity(count), sliders: Vec::new() }
     }
 
-    /// Adds a note. `left` is what remains of the strain before, `off` means that nothing has to be aimed.
-    fn add(&mut self, step: &Step, value: f64, left: f64, fade: &mut Fade, off: bool) {
+    /// Adds a note with this value. `off` means that nothing has to be aimed.
+    fn add(&mut self, note: &Waiting, value: f64, fade: &mut Fade, off: bool) {
         if self.stretches.started() {
-            let (now, last_time) = (self.now, self.last_time);
-            self.stretches.go_to(step.time, |time| now * fade.after(time - last_time));
+            self.stretches.go_to(note.time, self.now, self.last_time, |ms| fade.after(ms));
         }
-        self.last_time = step.time;
+        self.last_time = note.time;
         if !off {
-            self.now = self.now * left + value * (1.0 - left);
-            if step.slider {
+            self.now = self.now * note.left + value * (1.0 - note.left);
+            if note.slider {
                 self.sliders.push(self.now);
             }
         }
-        self.stretches.add(step.time, self.now);
+        self.stretches.add(note.time, self.now);
         self.all.push(self.now);
     }
 
     /// Turns the strain into its value and what else there is to say about it.
-    pub fn finish(self) -> Summary {
+    fn finish(self) -> Summary {
         const LEFT: f64 = 1.0 - Stretches::DECAY;
         let (mut value, mut time) = (0.0, 0.0);
         let mut start = pow(Stretches::DECAY, 0.0);
