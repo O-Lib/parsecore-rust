@@ -2,19 +2,19 @@
 
 ## 1.0.0
 
-Built anew, with its own structure and a much smaller API.
+We rebuilt ParseCore from scratch, with its own structure and a much smaller API.
 
 ### Features
-- **beatmap:** one `Beatmap` for reading, changing and writing; `is_extreme` recognises maps that would keep a server busy
-- **pp:** `map.difficulty(mode, &mods)` for the stars in all four modes, `difficulty.pp(&score)` for any number of scores
-- **scoring:** combo breaks of scores from before lazer are found by their points
-- **mods:** every mod with its settings, and an error for the ones that depend on chance
+- **beatmap:** read, change and write maps with one `Beatmap` type, and use `is_extreme` to recognise maps that would keep a server busy
+- **pp:** get the stars in all four modes with `map.difficulty(mode, &mods)`, then rate as many scores as you like with `difficulty.pp(&score)`
+- **scoring:** work out the combo breaks of scores from before lazer from their points
+- **mods:** use every mod with its settings; Random and Target Practice return an error because they depend on chance
 
 ### Bug fixes
-- **scoring:** the last half turn of a spinner counts for old scores
-- **taiko:** strong drum rolls give the points and the kiai bonus of the game
-- **mania:** the last digit no longer depends on how the library is built
+- **scoring:** count the last half turn of a spinner for old scores
+- **taiko:** give strong drum rolls the same points and kiai bonus as the game
+- **mania:** get the same last digit no matter how the library is built
 
 ### Performance
-- 4 times as fast for osu!, 6 for taiko, 10 for catch and 16 for mania, with about a tenth to a sixth of the memory
-- reading a map is 3 to 4 times as fast again: slider curves are only worked out when they are needed, and only as far as they go
+- compared with our first Rust version, osu! is 4 times as fast, taiko 6, catch 10 and mania 16, with a sixth to a twelfth of the memory
+- on top of that, reading a map is now 3 to 4 times as fast, because slider curves are only worked out when they are needed, and only as far as they go
