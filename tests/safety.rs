@@ -45,6 +45,18 @@ fn nonsense_is_left_out() {
 }
 
 #[test]
+fn a_single_object_is_enough() {
+    for object in ["9,9,900,1,0", "9,9,900,2,0,L|99:9,1,90", "256,192,900,12,0,1900"] {
+        let map = with_objects(object);
+        for mode in Mode::ALL {
+            let difficulty = map.difficulty(mode, &Mods::none()).unwrap();
+            let pp = difficulty.pp(&difficulty.perfect_score());
+            assert!(difficulty.stars().is_finite() && pp.is_finite() && pp >= 0.0, "{mode:?} {object}: {pp}");
+        }
+    }
+}
+
+#[test]
 fn a_short_file_can_not_ask_for_too_much() {
     assert!(with_objects("0,0,0,2,0,L|300:300,9000,131072\n0,0,0,2,0,L|300:300,9000,131072").is_extreme());
     assert!(with_objects("0,0,0,1,0\n0,0,2000000000,1,0").is_extreme());
