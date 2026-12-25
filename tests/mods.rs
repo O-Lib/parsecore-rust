@@ -83,4 +83,6 @@ fn settings_of_a_map_change() {
     own.set(Mod::Adjust, "approach_rate", 10.3).unwrap();
     let changed = own.apply(map, Mode::Osu);
     assert_eq!((changed.ar, changed.cs), (10.3, 4.0));
+    own.set(Mod::Adjust, "approach_rate", -2.0).unwrap();
+    assert_eq!((own.apply(map, Mode::Osu).ar, own.apply(map, Mode::Catch).ar), (-2.0, 0.0));
 }
