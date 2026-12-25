@@ -22,17 +22,15 @@
 
 //! How hard it is to see what comes next.
 
-use std::{f64::consts::PI, sync::Arc};
-
 use super::steps::{Step, Steps};
 use crate::{
-    math::{add_up, blend, cos_until, logistic, mix, norm, pow, progress, within},
+    math::{add_up, cos_until, logistic, mix, norm, pow, progress, within},
     mods::{Mod, Mods},
     skill::{Fade, Harmonic, Known, Sections},
 };
 
 /// Notes further away than this don't matter.
-const WINDOW: f64 = 3000.0;
+const WINDOW: f64 = Steps::REACH;
 
 /// How hard it is to see what comes next.
 #[derive(Clone)]
@@ -50,25 +48,14 @@ pub(super) struct Reading {
     calm_until: Option<f64>,
     calm_notes: f64,
     all: Vec<f64>,
-    turns: Arc<[Turn]>,
     /// How long notes are visible is nearly always the same, so what follows from it is remembered.
     short: Known,
     long: Known,
 }
 
-/// What a note tells the notes after it about its angle.
-struct Turn {
-    time: f64,
-    angle: f64,
-    unstacked: f64,
-    closeness: f64,
-    /// How much the angles alternate from here on, pi if they don't.
-    alternates: f64,
-}
-
 /// How much a note counts that is this far away: fully at first, and nothing at the end of the window.
 fn weight_after(ms: f64) -> f64 {
-    within(2.0 - ms / (WINDOW / 2.0), 0.0, 1.0)
+    if ms <= WINDOW / 2.0 { 1.0 } else { within(2.0 - ms / (WINDOW / 2.0), 0.0, 1.0) }
 }
 
 impl Reading {
@@ -86,8 +73,7 @@ impl Reading {
             autopilot: mods.has(Mod::Autopilot),
             calm_until: None,
             calm_notes: 0.0,
-            all: Vec::with_capacity(steps.list.len()),
-            turns: (0..steps.list.len()).map(|i| Turn::new(&steps.list[i..])).collect(),
+            all: Vec::with_capacity(steps.count),
             short: Known::new(),
             long: Known::new(),
         }
@@ -95,7 +81,7 @@ impl Reading {
 
     /// Rates the step at this place of the list.
     pub fn add(&mut self, steps: &Steps, i: usize) {
-        let step = &steps.list[i];
+        let step = &steps.near[i];
         let left = self.fade.after(step.delta);
         let mut value = if step.spinner || i == 0 { 0.0 } else { self.value(steps, i) };
         if self.touch {
@@ -120,33 +106,39 @@ impl Reading {
 
     /// How hard a note is to read, without the notes before it.
     fn value(&mut self, steps: &Steps, i: usize) -> f64 {
-        let step = &steps.list[i];
+        let step = &steps.near[i];
         let preempt = step.preempt / steps.rate;
         let speed = (step.lazy_jump / step.gap).max(1.0);
         let coming = coming(steps, i);
         let passed = passed(steps, i, preempt);
-        let turns = turns(&self.turns[..=i]);
 
         let mut ahead = coming.sqrt();
-        if let Some(next) = steps.list.get(i + 1) {
+        if let Some(next) = steps.near.get(i + 1) {
             ahead *= next.spread;
         }
-        let dense = (pow(passed + ahead, 1.7) * 0.4 * turns * speed - 2.5).max(0.0);
-        let dense = pow(dense, 0.45) * 2.4;
+        let seen = passed + ahead;
+        let short = self.short.get(preempt, || pow((500.0 - preempt + (preempt - 500.0).abs()) / 2.0, 2.5) / 140_000.0);
+        // Most notes are easy to read. The root is never less than the power below, and faster.
+        let easy = seen.max(1.0) * seen.max(1.0).powi(3).sqrt().sqrt() * 1.001 * 0.4 * speed < 2.5;
+        if easy && short == 0.0 && !self.hidden {
+            return 0.0;
+        }
 
+        let turns = turns(&steps.near[..=i]);
+        let dense = if easy { 0.0 } else { (pow(seen, 1.7) * 0.4 * turns * speed - 2.5).max(0.0) };
+        let dense = if dense == 0.0 { 0.0 } else { pow(dense, 0.45) * 2.4 };
         let hidden = if self.hidden { self.hidden(steps, i, preempt, coming, passed, turns, speed) } else { 0.0 };
-        let short = self.short.get(preempt, || pow((500.0 - preempt + (preempt - 500.0).abs()) / 2.0, 2.5) / 140_000.0) * (turns * speed);
-        norm(1.5, &[short, hidden, dense]) * (1.0 / (1.0 - self.tempo.after(step.gap)))
+        norm(1.5, &[short * (turns * speed), hidden, dense]) * (1.0 / (1.0 - self.tempo.after(step.gap)))
     }
 
     /// How much harder a note is to read with Hidden.
     #[allow(clippy::too_many_arguments)]
     fn hidden(&mut self, steps: &Steps, i: usize, preempt: f64, coming: f64, passed: f64, turns: f64, speed: f64) -> f64 {
-        let (step, last) = (&steps.list[i], &steps.list[i - 1]);
+        let (step, last) = (&steps.near[i], &steps.near[i - 1]);
         let value = (self.long.get(preempt, || pow(preempt, 2.2) * 0.01) + pow(coming + passed, 3.3) * 3.0) * turns * speed * 0.01;
         let mut value = pow(value, 0.4) * 0.28;
         // Stacked notes that are gone before the one on top of them is hit.
-        if step.lazy_jump == 0.0 && steps.visible(step, last.map_time, true) == 0.0 && last.time > step.time - preempt {
+        if step.lazy_jump == 0.0 && step.visible_hidden(last.map_time) == 0.0 && last.time > step.time - preempt {
             value += 0.28 * 2500.0 / pow(step.gap, 1.5);
         }
         value
@@ -169,53 +161,35 @@ impl Reading {
 
 /// How many notes can be seen that come later.
 fn coming(steps: &Steps, i: usize) -> f64 {
-    let step = &steps.list[i];
+    let step = &steps.near[i];
     let mut total = 0.0;
-    for next in &steps.list[i + 1..] {
-        let away = next.time - step.time;
-        if away > WINDOW || step.time < next.time - next.preempt / steps.rate {
+    for next in &steps.near[i + 1..] {
+        if step.hides(next) {
             break;
         }
-        total += steps.visible(next, step.map_time, false) * weight_after(away);
+        let away = next.time - step.time;
+        total += next.visible(step.map_time) * weight_after(away);
     }
     total
 }
 
 /// How much the notes that were visible together with this one were in its way.
 fn passed(steps: &Steps, i: usize, preempt: f64) -> f64 {
-    let step = &steps.list[i];
-    let shown = steps.shown(step);
+    let step = &steps.near[i];
     let mut total = 0.0;
-    for last in steps.list[..i].iter().rev() {
+    for last in steps.near[..i].iter().rev() {
         let away = step.time - last.time;
         if away > WINDOW || last.time < step.time - preempt {
             break;
         }
-        total += shown(last.map_time) * last.spread * weight_after(away);
+        total += step.visible(last.map_time) * last.spread * weight_after(away);
     }
     total
 }
 
-impl Turn {
-    /// The first of these steps. The three after it say whether its angle comes back.
-    fn new(steps: &[Step]) -> Self {
-        let step = &steps[0];
-        let mut alternates = PI;
-        if let [old, last, second, third, ..] = steps
-            && ![old, last, second, third].iter().any(|step| step.angle.is_nan())
-        {
-            let changes = (second.angle - old.angle).abs() + (third.angle - last.angle).abs();
-            let sharp = progress(old.angle.min(last.angle) * 180.0 / PI, 20.0, 5.0);
-            let weight = sharp * progress(old.angle.max(last.angle) * 180.0 / PI, 60.0, 120.0);
-            alternates = blend(PI, 0.1 * changes, weight);
-        }
-        Self { time: step.time, angle: step.angle, unstacked: step.unstacked, closeness: step.closeness, alternates }
-    }
-}
-
 /// Falls from 1 to 0.2 if the angles of the last two seconds were all the same.
-fn turns(turns: &[Turn]) -> f64 {
-    let Some((step, before)) = turns.split_last() else { return 1.0 };
+fn turns(steps: &[Step]) -> f64 {
+    let Some((step, before)) = steps.split_last() else { return 1.0 };
     if step.angle.is_nan() {
         return 1.0;
     }
@@ -226,7 +200,8 @@ fn turns(turns: &[Turn]) -> f64 {
             let differs = if between >= 2 { differs.min(old.alternates) } else { differs };
             same += cos_until(30.0, differs * old.unstacked) * old.closeness;
         }
-        if step.time - old.time >= 2000.0 {
+        // More than ten make no difference.
+        if step.time - old.time >= 2000.0 || same >= 10.0 {
             break;
         }
     }
@@ -271,7 +246,7 @@ impl Flashlight {
 
     /// Rates the step at this place of the list.
     pub fn add(&mut self, steps: &Steps, i: usize) {
-        let step = &steps.list[i];
+        let step = &steps.near[i];
         let (now, last_time) = (self.now, self.last_time);
         self.sections.go_to(step.time, |time| if i == 0 { 0.0 } else { now * self.fade.after(time - last_time) });
         self.last_time = step.time;
@@ -289,11 +264,11 @@ impl Flashlight {
 
     /// How hard a note is to find in the dark, after the ten notes before it.
     fn value(&self, steps: &Steps, i: usize) -> f64 {
-        let step = &steps.list[i];
+        let step = &steps.near[i];
         let scale = 52.0 / steps.radius;
         let (mut value, mut time, mut repeated, mut close) = (0.0, 0.0, 0.0, 1.0);
         let mut later = step;
-        for (back, old) in steps.list[..i].iter().rev().take(10).enumerate() {
+        for (back, old) in steps.near[..i].iter().rev().take(10).enumerate() {
             time += later.gap;
             later = old;
             if old.spinner {
@@ -304,7 +279,8 @@ impl Flashlight {
                 close = (distance / 75.0).min(1.0);
             }
             let stacked = (old.lazy_jump / scale / 25.0).min(1.0);
-            let unseen = 1.0 + 0.4 * (1.0 - steps.visible(step, old.map_time, self.fades));
+            let visible = if self.fades { step.visible_hidden(old.map_time) } else { step.visible(old.map_time) };
+            let unseen = 1.0 + 0.4 * (1.0 - visible);
             value += stacked * unseen * scale * distance / time;
             if (old.angle - step.angle).abs() < 0.02 {
                 repeated += (1.0 - 0.1 * back as f64).max(0.0);
