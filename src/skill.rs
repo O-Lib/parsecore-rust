@@ -26,6 +26,24 @@ use std::collections::VecDeque;
 
 use crate::math::{add_up, logistic, pow};
 
+/// Remembers the last answer. Many notes in a row have the same distance, so it is often asked for again.
+pub(crate) struct Kept(f64, f64);
+
+impl Kept {
+    /// No answer yet.
+    pub fn new() -> Self {
+        Self(f64::NAN, 0.0)
+    }
+
+    /// The answer for `key`, worked out only if it isn't the last one.
+    pub fn get(&mut self, key: f64, work_out: impl FnOnce(f64) -> f64) -> f64 {
+        if key != self.0 {
+            *self = Self(key, work_out(key));
+        }
+        self.1
+    }
+}
+
 /// How much is left of a strain after some time. Many notes in a row have the same distance, so the last answer is kept.
 pub(crate) struct Fade {
     base: f64,
@@ -130,8 +148,10 @@ impl Stretches {
     pub const LONGEST: f64 = 400.0;
     /// A peak counts this much of the one before, if both last for the longest time.
     pub const DECAY: f64 = 0.9;
+    /// How fast that is, the natural logarithm of 1 / 0.9.
+    pub const SPEED: f64 = 0.10536051565782635;
     /// Peaks beyond this count for nothing.
-    const KEPT: f64 = 11.0 / (1.0 - Self::DECAY) * Self::LONGEST;
+    const KEPT: f64 = 11.0 / Self::SPEED * Self::LONGEST;
 
     /// No sections yet.
     pub fn new() -> Self {
@@ -198,15 +218,28 @@ impl Stretches {
     }
 }
 
-/// Weights that fall like 1/n^0.9. Every harmonic sum of a map uses the same powers.
+/// Adds up peaks, sorted from the highest to the lowest. The longer a peak lasts, the more it counts.
+pub(crate) fn weigh_long(peaks: &[Peak]) -> f64 {
+    let (mut total, mut time) = (0.0, 0.0);
+    let mut start = 1.0;
+    for peak in peaks.iter().filter(|peak| peak.value > 0.0) {
+        time += peak.length / Stretches::LONGEST;
+        let end = pow(Stretches::DECAY, time);
+        total += peak.value * (start - end);
+        start = end;
+    }
+    total / Stretches::SPEED
+}
+
+/// Weights that fall like 1/n^`fall`. Every harmonic sum of a map uses the same powers.
 pub(crate) struct Harmonic {
     powers: Vec<f64>,
 }
 
 impl Harmonic {
-    /// Weights for up to `count` values.
-    pub fn new(count: usize) -> Self {
-        Self { powers: (0..count).map(|index| pow(index as f64, 0.9)).collect() }
+    /// Weights for up to `count` values. The larger `fall` is, the less the easy ones count.
+    pub fn new(count: usize, fall: f64) -> Self {
+        Self { powers: (0..count).map(|index| pow(index as f64, fall)).collect() }
     }
 
     /// The sum and the sum of its weights.
