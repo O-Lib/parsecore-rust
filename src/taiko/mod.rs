@@ -145,7 +145,7 @@ impl Course {
             hard_stamina_notes: 0.0,
         };
         let first = track.notes.first().map_or(0.0, |first| first.time);
-        let rate = mods.rate_between(first, track.notes.iter().map(Note::end).fold(f64::MIN, f64::max));
+        let rate = mods.rate_between(first, || track.notes.iter().map(Note::end).fold(f64::MIN, f64::max));
         let steps = steps::steps(&track, map, settings.slider_speed, rate, 2.0 * great_window(settings.od) / rate);
         let new = || Skill { now: 0.0, sections: Sections::new(400.0), all: Vec::with_capacity(steps.len()) };
         let skills = Skills {
