@@ -215,6 +215,8 @@ pub(super) struct Flashlight {
     last_time: f64,
     sections: Sections,
     hidden: bool,
+    /// Whether notes fade out too, and not only the circles around them.
+    fades: bool,
     touch: bool,
     factors: [Option<f64>; 4],
     od_bonus: f64,
@@ -228,7 +230,8 @@ impl Flashlight {
             now: 0.0,
             last_time: 0.0,
             sections: Sections::new(400.0),
-            hidden: mods.hides(),
+            hidden: mods.has(Mod::Hidden),
+            fades: mods.hides(),
             touch: mods.has(Mod::TouchDevice),
             factors: [
                 mods.has(Mod::Magnetised).then(|| 1.0 - f64::from(mods.pull)),
@@ -275,7 +278,7 @@ impl Flashlight {
                 close = (distance / 75.0).min(1.0);
             }
             let stacked = (old.lazy_jump / scale / 25.0).min(1.0);
-            let unseen = 1.0 + 0.4 * (1.0 - steps.visible(step, old.map_time, self.hidden));
+            let unseen = 1.0 + 0.4 * (1.0 - steps.visible(step, old.map_time, self.fades));
             value += stacked * unseen * scale * distance / time;
             if (old.angle - step.angle).abs() < 0.02 {
                 repeated += (1.0 - 0.1 * back as f64).max(0.0);
