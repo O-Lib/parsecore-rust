@@ -22,13 +22,13 @@
 
 //! What osu! makes of the objects of a map: stacks, ticks and how lazily a slider can be followed.
 
-use std::borrow::Cow;
+use std::{mem::take, ops::Range};
 
 use crate::{
     map::{Beatmap, HitObject, Kind, Settings, Slider},
     math::{Point, between, within},
     mods::{Mod, Mods},
-    path::Path,
+    path::{Paper, Style},
     slider::Ride,
 };
 
@@ -106,42 +106,35 @@ impl Field {
             (false, false)
         };
 
-        let mut raw: Vec<Raw> = map.objects.iter().map(|object| Raw::new(object, map, settings.slider_speed, flip)).collect();
+        let (mut notes, ways) = place(map, settings, flip, mods.has(Mod::StrictTracking));
+        let mut heights = vec![0; notes.len()];
         if map.format >= 6 {
-            stack(&mut raw, preempt, map.stack_leniency);
+            stack(&notes, &mut heights, preempt, map.stack_leniency);
         } else {
-            stack_like_before(&mut raw, preempt, map.stack_leniency);
+            stack_like_before(&notes, &ways, &mut heights, preempt, map.stack_leniency);
         }
 
-        // Strict Tracking forgets which sliders have no ticks.
-        let strict = mods.has(Mod::StrictTracking);
         let freeze = mods.has(Mod::FreezeFrame);
         let (mut combo_start, mut after_spinner) = (0.0, true);
-        let notes = raw
-            .into_iter()
-            .map(|raw| {
-                let shift = raw.height as f32 * scale * -6.4;
-                let offset = Point::new(shift, shift);
-                let shape = match (&raw.object.kind, &raw.way) {
-                    (Kind::Slider(slider), Some(way)) => {
-                        Shape::Slider(Drag::new(&raw, slider, way, offset, radius, &settings, map, strict))
-                    }
-                    (Kind::Circle, _) => Shape::Circle,
-                    _ => Shape::Spinner,
-                };
-                if raw.object.new_combo || raw.spins || after_spinner {
-                    combo_start = raw.object.time;
-                }
-                after_spinner = raw.spins;
-                Note {
-                    time: raw.object.time,
-                    end: raw.end,
-                    at: if raw.spins { raw.at } else { raw.at + offset },
-                    shape,
-                    preempt: if freeze { preempt + (raw.object.time - combo_start) } else { preempt },
-                }
-            })
-            .collect();
+        let mut way = ways.list.iter();
+        for ((note, object), height) in notes.iter_mut().zip(&map.objects).zip(heights) {
+            let shift = height as f32 * scale * -6.4;
+            let offset = Point::new(shift, shift);
+            let spins = matches!(note.shape, Shape::Spinner);
+            if !spins {
+                note.at = note.at + offset;
+            }
+            if let Shape::Slider(drag) = &mut note.shape
+                && let Some(way) = way.next()
+            {
+                drag.follow(way, &ways.ticks[way.ticks.clone()], note.at, offset, radius);
+            }
+            if object.new_combo || spins || after_spinner {
+                combo_start = note.time;
+            }
+            after_spinner = spins;
+            note.preempt = if freeze { preempt + (note.time - combo_start) } else { preempt };
+        }
         Self { notes, radius }
     }
 }
@@ -151,52 +144,95 @@ pub(crate) fn circle_scale(cs: f32) -> f32 {
     (1.0 - f64::from(0.7_f32) * ((f64::from(cs) - 5.0) / 5.0)) as f32 / 2.0
 }
 
-/// An object while stacks are worked out.
-struct Raw<'a> {
-    object: &'a HitObject,
-    at: Point,
-    /// Where it ends, that is somewhere else only for sliders.
-    end_at: Point,
-    end: f64,
-    height: i32,
-    slides: bool,
-    spins: bool,
-    way: Option<Cow<'a, Path>>,
-    pace: f64,
+/// What is known about a slider before stacks move it.
+struct Way {
+    /// Where the path starts and ends.
+    ends: [Point; 2],
+    /// Which ticks belong to one of its spans.
+    ticks: Range<usize>,
+    /// Where on the path a lazy player lets go, relative to the head.
+    lazy: Point,
+    /// Whether there is anything between its head and its tail.
+    moves: bool,
+    /// Whether the last tick comes after a lazy player lets go.
+    late_tick: bool,
 }
 
-impl<'a> Raw<'a> {
-    /// An object before stacks are known. The last part says whether it is turned over from left to right, and from
-    /// top to bottom.
-    fn new(object: &'a HitObject, map: &Beatmap, slider_speed: f64, (x, y): (bool, bool)) -> Self {
-        let turn = |at: Point| Point::new(if x { 512.0 - at.x } else { at.x }, if y { 384.0 - at.y } else { at.y });
-        let at = turn(object.at);
-        let mut raw = Self {
-            object,
-            at,
-            end_at: at,
-            end: object.end(),
-            height: 0,
-            slides: false,
-            spins: !matches!(object.kind, Kind::Circle),
-            way: None,
-            pace: 1.0,
+/// The ways of all sliders.
+struct Ways {
+    list: Vec<Way>,
+    ticks: Vec<Point>,
+}
+
+/// The notes where the map has them. `flip` says whether they are turned over from left to right, and from top to bottom.
+/// `strict` forgets which sliders have no ticks.
+fn place(map: &Beatmap, settings: Settings, flip: (bool, bool), strict: bool) -> (Vec<Note>, Ways) {
+    let style = Style { flip_x: flip.0, flip_y: flip.1, thin: true };
+    let turn = |at: Point| Point::new(if flip.0 { 512.0 - at.x } else { at.x }, if flip.1 { 384.0 - at.y } else { at.y });
+    let mut ways = Ways { list: Vec::with_capacity(map.counts()[1]), ticks: Vec::new() };
+    let (mut paper, mut room) = (Paper::default(), Vec::new());
+    let mut place = |object: &HitObject| {
+        let (time, at) = (object.time, turn(object.at));
+        let (end, shape) = match &object.kind {
+            Kind::Circle => (time, Shape::Circle),
+            Kind::Spinner(_) | Kind::Hold(_) => (object.end(), Shape::Spinner),
+            Kind::Slider(slider) => {
+                let line = slider.path.draw(style, &mut paper);
+                let beat = map.timing.beat_at(time).length;
+                let pace = 100.0 * settings.slider_speed / slowed_beat(slider, beat, 1000.0);
+                let spans = slider.spans();
+                let end = time + f64::from(spans) * line.length() / pace;
+                let duration = end - time;
+                let tick_distance = if slider.ticks || strict {
+                    let old = if map.format < 8 { 1.0 / slider.velocity } else { 1.0 };
+                    pace * beat / settings.tick_rate * old
+                } else {
+                    f64::INFINITY
+                };
+                let ride = Ride::new(time, duration / f64::from(spans), pace, tick_distance, line.length(), spans, take(&mut room));
+
+                let mut finish = (time + duration - 36.0).max(time + duration / 2.0);
+                // The last tick may come after the point where a player lets go. Then it is the last thing to follow.
+                let late_tick = ride.last_tick().filter(|tick| *tick > finish);
+                finish = late_tick.unwrap_or(finish);
+                let lazy_time = finish - time;
+                let part = lazy_time / ride.span;
+                let part = if part % 2.0 >= 1.0 { 1.0 - part % 1.0 } else { part % 1.0 };
+
+                let first = ways.ticks.len();
+                ways.ticks.extend(ride.ticks.iter().map(|part| at + line.at(*part)));
+                let ends = [at + line.at(0.0), at + line.at(1.0)];
+                ways.list.push(Way {
+                    ends,
+                    ticks: first..ways.ticks.len(),
+                    lazy: line.at(part),
+                    moves: ride.repeats(),
+                    late_tick: late_tick.is_some(),
+                });
+                let ticks = ride.ticks.len() as u32 * spans;
+                room = ride.ticks;
+                let tail = ends[spans as usize % 2];
+                (end, Shape::Slider(Drag { repeats: slider.repeats, ticks, tail, lazy_time, ..Drag::default() }))
+            }
         };
-        if let Kind::Slider(slider) = &object.kind {
-            let way = if x || y {
-                Cow::Owned(slider.path.flipped(x, y, true))
-            } else if slider.path.has_catmull() {
-                Cow::Owned(slider.path.thinned())
-            } else {
-                Cow::Borrowed(&slider.path)
-            };
-            raw.pace = 100.0 * slider_speed / slowed_beat(slider, map.timing.beat_at(object.time).length, 1000.0);
-            raw.end = object.time + f64::from(slider.spans()) * way.length() / raw.pace;
-            raw.end_at = if slider.spans() % 2 == 1 { at + way.end() } else { at + way.at(0.0) };
-            (raw.slides, raw.spins) = (true, false);
-            raw.way = Some(way);
-        }
-        raw
+        Note { time, end, at, shape, preempt: 0.0 }
+    };
+    let notes = map.objects.iter().map(&mut place).collect();
+    (notes, ways)
+}
+
+impl Note {
+    /// Where it ends, that is somewhere else only for sliders.
+    fn end_at(&self) -> Point {
+        if let Shape::Slider(drag) = &self.shape { drag.tail } else { self.at }
+    }
+
+    fn slides(&self) -> bool {
+        matches!(self.shape, Shape::Slider(_))
+    }
+
+    fn spins(&self) -> bool {
+        matches!(self.shape, Shape::Spinner)
     }
 }
 
@@ -211,43 +247,44 @@ fn near(a: Point, b: Point) -> bool {
 }
 
 /// Finds out how high every note lies in its stack, from the last note to the first.
-fn stack(notes: &mut [Raw], preempt: f64, leniency: f32) {
+fn stack(notes: &[Note], heights: &mut [i32], preempt: f64, leniency: f32) {
     let longest = f64::from((preempt * f64::from(leniency)) as f32);
     for last in (1..notes.len()).rev() {
-        if notes[last].height != 0 || notes[last].spins {
+        if heights[last] != 0 || notes[last].spins() {
             continue;
         }
+        let slides = notes[last].slides();
         let mut top = last;
         for n in (0..last).rev() {
-            if notes[n].spins {
+            let (note, above) = (&notes[n], &notes[top]);
+            if note.spins() {
                 continue;
             }
-            if notes[last].slides {
-                if notes[top].object.time - notes[n].object.time > longest {
+            if slides {
+                if above.time - note.time > longest {
                     break;
                 }
-                if near(notes[n].end_at, notes[top].at) {
-                    notes[n].height = notes[top].height + 1;
+                if near(note.end_at(), above.at) {
+                    heights[n] = heights[top] + 1;
                     top = n;
                 }
                 continue;
             }
-            if ((notes[top].object.time as i32).wrapping_sub(notes[n].end as i32)) as f64 > longest {
+            if ((above.time as i32).wrapping_sub(note.end as i32)) as f64 > longest {
                 break;
             }
-            if notes[n].slides && near(notes[n].end_at, notes[top].at) {
+            if note.slides() && near(note.end_at(), above.at) {
                 // Circles on the end of a slider go down instead of the slider going up.
-                let offset = notes[top].height - notes[n].height + 1;
-                let end = notes[n].end_at;
-                for note in &mut notes[n + 1..=last] {
-                    if near(end, note.at) {
-                        note.height -= offset;
+                let offset = heights[top] - heights[n] + 1;
+                for (other, height) in notes[n + 1..=last].iter().zip(&mut heights[n + 1..=last]) {
+                    if near(note.end_at(), other.at) {
+                        *height -= offset;
                     }
                 }
                 break;
             }
-            if near(notes[n].at, notes[top].at) {
-                notes[n].height = notes[top].height + 1;
+            if near(note.at, above.at) {
+                heights[n] = heights[top] + 1;
                 top = n;
             }
         }
@@ -255,99 +292,69 @@ fn stack(notes: &mut [Raw], preempt: f64, leniency: f32) {
 }
 
 /// The same for maps before version 6, from the first note to the last.
-fn stack_like_before(notes: &mut [Raw], preempt: f64, leniency: f32) {
+fn stack_like_before(notes: &[Note], ways: &Ways, heights: &mut [i32], preempt: f64, leniency: f32) {
     let longest = f64::from((preempt * f64::from(leniency)) as f32);
-    for i in 0..notes.len() {
-        if notes[i].height != 0 && !notes[i].slides {
+    let mut ways = ways.list.iter();
+    for (i, note) in notes.iter().enumerate() {
+        // Here it is always the end of the path that counts, even if the slider turns around there.
+        let far_end = if note.slides() { ways.next().map_or(note.at, |way| way.ends[1]) } else { note.at };
+        if heights[i] != 0 && !note.slides() {
             continue;
         }
-        let mut start = notes[i].end;
+        let mut start = note.end;
         let mut on_end = 0;
-        let far_end = match &notes[i].way {
-            Some(way) => notes[i].at + way.end(),
-            None => notes[i].at,
-        };
-        for j in i + 1..notes.len() {
-            if notes[j].object.time - longest > start {
+        for (j, other) in notes.iter().enumerate().skip(i + 1) {
+            if other.time - longest > start {
                 break;
             }
-            if near(notes[j].at, notes[i].at) {
-                notes[i].height += 1;
-                start = notes[j].object.time;
-            } else if near(notes[j].at, far_end) {
+            if near(other.at, note.at) {
+                heights[i] += 1;
+                start = other.time;
+            } else if near(other.at, far_end) {
                 on_end += 1;
-                notes[j].height -= on_end;
-                start = notes[j].object.time;
+                heights[j] -= on_end;
+                start = other.time;
             }
         }
     }
 }
 
 impl Drag {
-    /// Follows a slider with the cursor. `strict` means that it has to be followed to its very end.
-    #[allow(clippy::too_many_arguments)]
-    fn new(raw: &Raw, slider: &Slider, way: &Path, offset: Point, radius: f64, settings: &Settings, map: &Beatmap, strict: bool) -> Self {
-        let time = raw.object.time;
-        let duration = raw.end - time;
-        let spans = slider.spans();
-        let beat = map.timing.beat_at(time).length;
-        let tick_distance = if slider.ticks || strict {
-            let old = if map.format < 8 { 1.0 / slider.velocity } else { 1.0 };
-            raw.pace * beat / settings.tick_rate * old
-        } else {
-            f64::INFINITY
-        };
-        let ride = Ride::new(time, duration / f64::from(spans), raw.pace, tick_distance, way.length(), spans);
-        let ticks: Vec<Point> = ride.ticks.iter().map(|part| raw.at + way.at(*part) + offset).collect();
-        let head = raw.at + offset;
-        let mut drag = Self {
-            repeats: slider.repeats,
-            ticks: ticks.len() as u32 * spans,
-            tail: raw.end_at + offset,
-            before_tail: head,
-            ..Self::default()
-        };
-
-        let mut finish = (time + duration - 36.0).max(time + duration / 2.0);
-        // The last tick may come after the point where a player lets go. Then it is the last thing to follow.
-        let last_tick = ride.last_tick().filter(|tick| *tick > finish);
-        finish = last_tick.unwrap_or(finish);
-        drag.lazy_time = finish - time;
-        let part = drag.lazy_time / ride.span;
-        let part = if part % 2.0 >= 1.0 { 1.0 - part % 1.0 } else { part % 1.0 };
-        drag.lazy_end = head + way.at(part);
-
+    /// Follows the slider with the cursor from its head on. `offset` is how far its stack moves it.
+    fn follow(&mut self, way: &Way, ticks: &[Point], head: Point, offset: Point, radius: f64) {
+        self.tail = self.tail + offset;
+        self.before_tail = head;
+        self.lazy_end = head + way.lazy;
         let mut cursor = Cursor { at: head, scale: RADIUS / radius, travelled: 0.0 };
-        let turns = [raw.at + way.at(0.0) + offset, raw.at + way.at(1.0) + offset];
-        if ride.repeats() {
+        let spans = self.repeats + 1;
+        if way.moves {
             for span in 0..spans {
-                let in_order = |i: usize| if span % 2 == 1 { ticks[ticks.len() - 1 - i] } else { ticks[i] };
+                let in_order = |i: usize| if span % 2 == 1 { ticks[ticks.len() - 1 - i] } else { ticks[i] } + offset;
                 let last = span + 1 == spans;
-                let count = if last && last_tick.is_some() { ticks.len() - 1 } else { ticks.len() };
+                let count = if last && way.late_tick { ticks.len() - 1 } else { ticks.len() };
                 for i in 0..count {
                     cursor.follow(in_order(i), LAZY_FOLLOW);
                 }
                 if last {
                     if !ticks.is_empty() {
-                        drag.before_tail = in_order(ticks.len() - 1);
+                        self.before_tail = in_order(ticks.len() - 1);
                     }
-                    if last_tick.is_some() {
-                        cursor.follow(drag.tail, LAZY_FOLLOW);
-                        cursor.let_go(drag.before_tail, drag.lazy_end);
+                    if way.late_tick {
+                        cursor.follow(self.tail, LAZY_FOLLOW);
+                        cursor.let_go(self.before_tail, self.lazy_end);
                     } else {
-                        cursor.let_go(drag.tail, drag.lazy_end);
+                        cursor.let_go(self.tail, self.lazy_end);
                     }
                 } else {
-                    drag.before_tail = turns[(span as usize + 1) % 2];
-                    cursor.follow(drag.before_tail, RADIUS as f32);
+                    self.before_tail = way.ends[(span as usize + 1) % 2] + offset;
+                    cursor.follow(self.before_tail, RADIUS as f32);
                 }
             }
         } else {
-            cursor.let_go(drag.tail, drag.lazy_end);
+            cursor.let_go(self.tail, self.lazy_end);
         }
-        drag.lazy_end = cursor.at;
-        drag.lazy_length = cursor.travelled;
-        drag
+        self.lazy_end = cursor.at;
+        self.lazy_length = cursor.travelled;
     }
 }
 
