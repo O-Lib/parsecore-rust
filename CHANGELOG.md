@@ -8,8 +8,10 @@
 
 ### Performance
 - osu! takes about 40% less time and 55% less memory, with the same values as before
+- taiko takes about 20% less time, catch and mania a little less
 - catch needs about 35% less memory
 - reading a map needs about 45% less memory, which helps every mode
+- a map only keeps the lines of its sliders once you rate it a second time, so rating it with many mods stays fast
 
 We measured this on made-up maps with about 1,000 objects.
 
