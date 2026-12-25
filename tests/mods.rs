@@ -65,6 +65,19 @@ fn settings_are_rounded_like_in_osu() {
 }
 
 #[test]
+fn deflate_and_magnetised_are_rounded_too() {
+    let with = |one: Mod, name: &str, value: f64| {
+        let mut mods = Mods::none();
+        mods.set(one, name, value).unwrap();
+        mods
+    };
+    for (one, name, value, rounded) in [(Mod::Deflate, "start_scale", 3.04, 3.0), (Mod::Magnetised, "attraction_strength", 0.46, 0.45)] {
+        assert_eq!(with(one, name, value), with(one, name, rounded));
+        assert_ne!(with(one, name, value), Mods::none().with(one));
+    }
+}
+
+#[test]
 fn only_approach_circles_can_be_hidden() {
     let map: Beatmap = made_up::map(0, 200).parse().unwrap();
     let flashlight = |mods: &Mods| match map.difficulty(Mode::Osu, mods).unwrap() {
