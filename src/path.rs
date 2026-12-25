@@ -22,7 +22,7 @@
 
 //! Slider paths: from control points to a line that can be walked.
 
-use std::f64::consts::PI;
+use std::{f64::consts::PI, sync::OnceLock};
 
 use crate::math::Point;
 
@@ -57,22 +57,40 @@ pub struct Node {
     pub curve: Option<Curve>,
 }
 
+/// One point of the line that is drawn for a path.
+#[derive(Clone, Copy, Debug)]
+struct Step {
+    at: Point,
+    /// How far along the path it is.
+    far: f64,
+}
+
 /// The way a slider takes, relative to its head.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct Path {
     nodes: Vec<Node>,
     wanted: Option<f64>,
-    line: Vec<Point>,
-    /// How far along the path every point of `line` is.
-    reach: Vec<f64>,
+    /// Leaves out points of catmull curves.
+    thin: bool,
+    /// The way as a line. Many questions can be answered without it, so it is only drawn when somebody needs it.
+    line: OnceLock<Vec<Step>>,
+}
+
+/// The line follows from everything else.
+impl PartialEq for Path {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.nodes, self.wanted, self.thin) == (&other.nodes, other.wanted, other.thin)
+    }
 }
 
 impl Path {
-    /// Works out the path through `nodes`. It is cut or stretched to `wanted`, if there is one.
+    /// The path through `nodes`. It is cut or stretched to `wanted`, if there is one.
     pub fn new(nodes: Vec<Node>, wanted: Option<f64>) -> Self {
-        let mut path = Self { nodes, wanted, ..Self::default() };
-        path.walk(false);
-        path
+        Self { nodes, wanted, ..Self::default() }
+    }
+
+    fn line(&self) -> &[Step] {
+        self.line.get_or_init(|| draw(&self.nodes, self.wanted, self.thin))
     }
 
     /// The control points.
@@ -87,23 +105,46 @@ impl Path {
 
     /// The length of the whole path.
     pub fn length(&self) -> f64 {
-        self.reach.last().copied().unwrap_or(0.0)
+        self.line().last().map_or(0.0, |step| step.far)
+    }
+
+    /// Whether it is so short that it goes nowhere.
+    pub(crate) fn is_point(&self) -> bool {
+        !self.surely_moves() && self.length().abs() <= 1e-7
+    }
+
+    /// Whether it can be told without the line that it goes somewhere: when both ends are more than a pixel apart. The
+    /// circle of an arc must not be so large that rounding could bring them together.
+    fn surely_moves(&self) -> bool {
+        let (Some(first), Some(last)) = (self.nodes.first(), self.nodes.last()) else { return false };
+        if self.wanted.is_some_and(|wanted| wanted <= 1e-7) || (last.at - first.at).length_squared() <= 1.0 {
+            return false;
+        }
+        if self.nodes.iter().all(|node| node.curve != Some(Curve::Arc)) {
+            return true;
+        }
+        let [a, b, c] = self.nodes[..] else { return false };
+        let (ab, bc, ca) = (b.at - a.at, c.at - b.at, a.at - c.at);
+        let sides = f64::from(ab.length_squared()) * f64::from(bc.length_squared()) * f64::from(ca.length_squared());
+        let twice_area = f64::from(ab.x) * f64::from(bc.y) - f64::from(ab.y) * f64::from(bc.x);
+        b.curve.is_none() && c.curve.is_none() && sides.sqrt() < 2.0 * 10_000.0 * twice_area.abs()
     }
 
     /// Where something is that has gone this part of the path, from 0 to 1.
     pub fn at(&self, part: f64) -> Point {
-        let far = part.clamp(0.0, 1.0) * self.length();
-        let next = self.reach.partition_point(|reach| *reach < far);
-        let (Some(first), Some(last)) = (self.line.first(), self.line.last()) else { return Point::default() };
+        let line = self.line();
+        let (Some(first), Some(last)) = (line.first(), line.last()) else { return Point::default() };
+        let far = part.clamp(0.0, 1.0) * last.far;
+        let next = line.partition_point(|step| step.far < far);
         if next == 0 {
-            return *first;
+            return first.at;
         }
-        let Some(&to) = self.line.get(next) else { return *last };
-        let (from, start, end) = (self.line[next - 1], self.reach[next - 1], self.reach[next]);
-        if (start - end).abs() <= 1e-7 {
-            return from;
+        let Some(to) = line.get(next) else { return last.at };
+        let from = &line[next - 1];
+        if (from.far - to.far).abs() <= 1e-7 {
+            return from.at;
         }
-        from + (to - from) * (((far - start) / (end - start)) as f32)
+        from.at + (to.at - from.at) * (((far - from.far) / (to.far - from.far)) as f32)
     }
 
     /// The last point.
@@ -118,92 +159,112 @@ impl Path {
 
     /// The same path with fewer points on its catmull curves. osu! plays them like this, the other modes don't.
     pub(crate) fn thinned(&self) -> Self {
-        let mut path = Self { nodes: self.nodes.clone(), wanted: self.wanted, ..Self::default() };
-        path.walk(true);
-        path
+        Self { thin: true, ..Self::new(self.nodes.clone(), self.wanted) }
     }
 
     /// The same path with its control points turned over.
     pub(crate) fn flipped(&self, x: bool, y: bool, thin: bool) -> Self {
         let turn = |at: Point| Point::new(if x { -at.x } else { at.x }, if y { -at.y } else { at.y });
         let nodes = self.nodes.iter().map(|node| Node { at: turn(node.at), curve: node.curve }).collect();
-        let mut path = Self { nodes, wanted: self.wanted, ..Self::default() };
-        path.walk(thin);
-        path
+        Self { thin, ..Self::new(nodes, self.wanted) }
+    }
+}
+
+/// Draws a line and measures it on the way.
+struct Pen {
+    line: Vec<Step>,
+    length: f64,
+    /// Whatever comes after this length is cut off anyway.
+    enough: f64,
+    /// The next point is left out if it is where the pen is already.
+    joint: bool,
+}
+
+impl Pen {
+    /// Goes to the next point. Returns whether the line is long enough.
+    fn go(&mut self, at: Point) -> bool {
+        if let Some(last) = self.line.last() {
+            if self.joint && last.at == at {
+                self.joint = false;
+                return false;
+            }
+            self.length += f64::from((at - last.at).length());
+        }
+        self.joint = false;
+        self.line.push(Step { at, far: self.length });
+        self.length > self.enough
     }
 
-    /// Works out the line and the way along it. `thin` leaves out points of catmull curves.
-    fn walk(&mut self, thin: bool) {
-        let removed = self.draw(thin);
-        self.measure(removed);
+    /// Goes through all of these points, or until the line is long enough.
+    fn follow(&mut self, points: impl IntoIterator<Item = Point>) -> bool {
+        points.into_iter().any(|at| self.go(at))
     }
+}
 
-    /// Fills the line. Returns how much shorter thinning made it.
-    fn draw(&mut self, thin: bool) -> f64 {
-        let (mut start, mut removed) = (0, 0.0);
-        let mut memory = Memory::new();
-        let points = memory.get(self.nodes.len());
-        points.iter_mut().zip(&self.nodes).for_each(|(point, node)| *point = node.at);
-        self.line.reserve(if self.nodes.len() == 2 { 2 } else { 24 });
-        for i in 0..points.len() {
-            if self.nodes[i].curve.is_none() && i + 1 < points.len() {
-                continue;
-            }
-            let part = &points[start..=i];
-            let curve = self.nodes[start].curve.unwrap_or(Curve::Linear);
-            start = i;
-            if let [only] = part {
-                self.line.push(*only);
-                continue;
-            }
-            let first = self.line.len();
-            if thin && curve == Curve::Catmull {
-                let mut full = Vec::new();
-                catmull(part, &mut full);
-                removed += thin_out(&full, &mut self.line);
-            } else {
-                flatten(curve, part, &mut self.line);
-            }
-            if first > 0 && self.line.len() > first && self.line[first - 1] == self.line[first] {
-                self.line.remove(first);
-            }
+/// Works out the line through `nodes`.
+fn draw(nodes: &[Node], wanted: Option<f64>, thin: bool) -> Vec<Step> {
+    let mut memory = Memory::new();
+    let points = memory.get(nodes.len());
+    points.iter_mut().zip(nodes).for_each(|(point, node)| *point = node.at);
+    let thin = thin && nodes.iter().any(|node| node.curve == Some(Curve::Catmull));
+    // Thinning makes a line longer in the end, so nobody knows on the way how long it is.
+    let enough = wanted.filter(|_| !thin).unwrap_or(f64::INFINITY);
+    let line = Vec::with_capacity(if nodes.len() == 2 { 2 } else { 24 });
+    let mut pen = Pen { line, length: 0.0, enough, joint: false };
+    let (mut start, mut removed) = (0, 0.0);
+    for i in 0..points.len() {
+        if nodes[i].curve.is_none() && i + 1 < points.len() {
+            continue;
         }
-        removed
+        let part = &points[start..=i];
+        let curve = nodes[start].curve.unwrap_or(Curve::Linear);
+        start = i;
+        pen.joint = part.len() > 1;
+        let done = if let [only] = part {
+            pen.go(*only)
+        } else if thin && curve == Curve::Catmull {
+            let mut few = Vec::new();
+            removed += thin_out(&catmull(part).collect::<Vec<_>>(), &mut few);
+            pen.follow(few)
+        } else {
+            flatten(curve, part, &mut pen)
+        };
+        if done {
+            break;
+        }
     }
+    let Pen { mut line, mut length, .. } = pen;
+    if thin {
+        length = removed;
+        for i in 1..line.len() {
+            length += f64::from((line[i].at - line[i - 1].at).length());
+            line[i].far = length;
+        }
+    }
+    if let Some(wanted) = wanted {
+        fit(&mut line, length, wanted);
+    }
+    line
+}
 
-    /// Works out how far every point is along the path, and makes the path as long as the map asks for.
-    fn measure(&mut self, removed: f64) {
-        let mut length = removed;
-        self.reach = Vec::with_capacity(self.line.len() + 1);
-        self.reach.push(0.0);
-        for pair in self.line.windows(2) {
-            length += f64::from((pair[1] - pair[0]).length());
-            self.reach.push(length);
-        }
-        let Some(wanted) = self.wanted.filter(|wanted| *wanted != length) else { return };
-        if let [.., before, last] = self.line[..]
-            && before == last
-            && wanted > length
-        {
-            self.reach.push(length);
-            return;
-        }
-        self.reach.pop();
-        if length > wanted {
-            while self.reach.last().is_some_and(|reach| *reach >= wanted) {
-                self.reach.pop();
-                self.line.pop();
-            }
-        }
-        let count = self.line.len();
-        if count <= 1 {
-            self.reach.push(0.0);
-            return;
-        }
-        let (from, to) = (self.line[count - 2], self.line[count - 1]);
-        let left = wanted - self.reach.last().copied().unwrap_or(0.0);
-        self.line[count - 1] = from + (to - from).unit() * (left as f32);
-        self.reach.push(wanted);
+/// Makes a line as long as the map asks for.
+fn fit(line: &mut Vec<Step>, length: f64, wanted: f64) {
+    let [.., before, last] = line[..] else {
+        return;
+    };
+    if wanted == length || before.at == last.at && wanted > length {
+        return;
+    }
+    if wanted <= 0.0 {
+        return line.truncate(1);
+    }
+    // Everything behind the first point that is too far away goes, and the way there ends where it has to.
+    while line.len() > 2 && line[line.len() - 2].far >= wanted {
+        line.pop();
+    }
+    if let [.., from, to] = &mut line[..] {
+        let left = wanted - from.far;
+        *to = Step { at: from.at + (to.at - from.at).unit() * (left as f32), far: wanted };
     }
 }
 
@@ -229,23 +290,24 @@ impl Memory {
     }
 }
 
-/// Turns one curve into points that are joined by straight lines.
-fn flatten(curve: Curve, points: &[Point], line: &mut Vec<Point>) {
+/// Draws one curve as straight lines. Returns whether the line is long enough.
+fn flatten(curve: Curve, points: &[Point], pen: &mut Pen) -> bool {
     match curve {
-        Curve::Linear => line.extend_from_slice(points),
-        Curve::Catmull => catmull(points, line),
+        Curve::Linear => pen.follow(points.iter().copied()),
+        Curve::Catmull => pen.follow(catmull(points)),
         Curve::Arc => {
             if let [a, b, c] = *points
                 && let Some(arc) = Arc::through(a, b, c)
-                && arc.steps() < 1000.0
+                && let steps = arc.steps()
+                && steps < 1000.0
             {
-                arc.draw(line);
+                pen.follow(arc.points(steps as usize))
             } else {
-                spline(points, points.len(), line);
+                spline(points, points.len(), pen)
             }
         }
-        Curve::Bezier => spline(points, points.len(), line),
-        Curve::BSpline(degree) => spline(points, degree as usize, line),
+        Curve::Bezier => spline(points, points.len(), pen),
+        Curve::BSpline(degree) => spline(points, degree as usize, pen),
     }
 }
 
@@ -297,34 +359,31 @@ impl Arc {
         (self.range / (2.0 * bend.acos())).ceil().max(2.0)
     }
 
-    /// Adds the points of the arc to a line.
-    fn draw(&self, line: &mut Vec<Point>) {
-        let steps = self.steps() as usize;
-        line.extend((0..steps).map(|i| {
+    /// The points of the arc.
+    fn points(&self, steps: usize) -> impl Iterator<Item = Point> {
+        (0..steps).map(move |i| {
             let angle = self.from + self.direction * (i as f64 / (steps - 1) as f64) * self.range;
             self.centre + Point::new(angle.cos() as f32, angle.sin() as f32) * self.radius
-        }));
+        })
     }
 }
 
-/// Adds the points of a catmull curve to a line.
-fn catmull(points: &[Point], line: &mut Vec<Point>) {
+/// The points of a catmull curve.
+fn catmull(points: &[Point]) -> impl Iterator<Item = Point> {
     let axis = |a: f32, b: f32, c: f32, d: f32, t: f32| {
         let (t2, t3) = (t * t, t * (t * t));
         0.5 * (2.0 * b + (-a + c) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t2 + (-a + 3.0 * b - 3.0 * c + d) * t3)
     };
-    for i in 0..points.len() - 1 {
+    (0..points.len() - 1).flat_map(move |i| {
         let (b, c) = (points[i], points[i + 1]);
         let a = if i > 0 { points[i - 1] } else { b };
         let d = points.get(i + 2).copied().unwrap_or(c + c - b);
-        let at = |step: usize| {
+        let at = move |step: usize| {
             let t = step as f32 / CATMULL_STEPS as f32;
             Point::new(axis(a.x, b.x, c.x, d.x, t), axis(a.y, b.y, c.y, d.y, t))
         };
-        for step in 0..CATMULL_STEPS {
-            line.extend([at(step), at(step + 1)]);
-        }
-    }
+        (0..CATMULL_STEPS).flat_map(move |step| [at(step), at(step + 1)])
+    })
 }
 
 /// Drops the points of a catmull curve that lie closer than six pixels together.
@@ -348,15 +407,15 @@ fn thin_out(full: &[Point], line: &mut Vec<Point>) -> f64 {
 }
 
 /// Halves a curve until it is flat, with a stack instead of recursion. All pieces live in one buffer.
-fn spline(points: &[Point], degree: usize, line: &mut Vec<Point>) {
-    let [.., last] = *points else { return };
+fn spline(points: &[Point], degree: usize, pen: &mut Pen) -> bool {
+    let [.., last] = *points else { return false };
     if points.len() == 1 {
-        line.push(last);
-        return;
+        return pen.go(last);
     }
     let degree = degree.min(points.len() - 1);
     let size = degree + 1;
     let mut stack = pieces(points, degree);
+    stack.reserve(size * 6);
     let mut memory = Memory::new();
     let (left, rest) = memory.get(size * 4).split_at_mut(size * 2 - 1);
     let (right, rest) = rest.split_at_mut(size);
@@ -375,15 +434,17 @@ fn spline(points: &[Point], degree: usize, line: &mut Vec<Point>) {
         }
         if flat {
             left[size..].copy_from_slice(&right[1..]);
-            line.push(piece[0]);
-            line.extend((1..degree).map(|i| (left[2 * i - 1] + left[2 * i] * 2.0 + left[2 * i + 1]) * 0.25));
+            let inner = (1..degree).map(|i| (left[2 * i - 1] + left[2 * i] * 2.0 + left[2 * i + 1]) * 0.25);
+            if pen.go(piece[0]) || pen.follow(inner) {
+                return true;
+            }
             stack.truncate(start);
         } else {
             piece.copy_from_slice(right);
             stack.extend_from_slice(&left[..size]);
         }
     }
-    line.push(last);
+    pen.go(last)
 }
 
 /// Cuts a B-spline into bezier curves, the first one at the end.
