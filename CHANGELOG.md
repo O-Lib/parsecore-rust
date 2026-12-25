@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Features
+- **pp:** show live pp during a play with `map.gradual(mode, &mods)`, which gives you the stars and pp after every object
+- **pp:** draw strain graphs with `map.strains(mode, &mods)`, which gives you the strain of every note; `bars` cuts it down to the number of bars you need
+
+### Performance
+- osu! takes about 10% less time and taiko about 5%, measured on made-up maps; the values stay the same
+
 ## 1.0.0
 
 We rebuilt ParseCore from scratch, with its own structure and a much smaller API.
