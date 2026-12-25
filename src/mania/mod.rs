@@ -28,7 +28,7 @@ use crate::{
     classic::{ClassicScore, multiplier},
     gradual::{self, Skill},
     map::{Beatmap, Mode, Settings},
-    math::{between, logistic, pow},
+    math::{between, logistic, pow, round},
     mods::{Mod, Mods},
     score::{Hits, Score},
     skill::{Fade, Sections, weigh},
@@ -246,7 +246,7 @@ impl Strain {
 
 /// Sorts by whole milliseconds. Notes at the same time end up in the order that the first .NET would leave them in.
 fn old_sort(mut notes: &mut [Note]) {
-    let time = |note: &Note| note.time.round_ties_even();
+    let time = |note: &Note| round(note.time);
     while notes.len() > 1 {
         let last = notes.len() - 1;
         let middle = last / 2;
