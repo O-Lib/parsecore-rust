@@ -68,7 +68,7 @@ N/A
 ### Checklist
 
 - [ ] No value the library already gets right has moved, or the change is the point and is evidenced above
-- [ ] Precision and ordering details left intact (`f32` widths, whole number exponents, integer division, draw order, `LegacySortHelper`)
-- [ ] Tests added or updated, and any new test file has its `[[test]]` entry in `Cargo.toml`
+- [ ] Precision and ordering details left intact (`f32` widths, `pow_whole`, integer division, draw order, unstable sorts)
+- [ ] Tests added or updated
 - [ ] `cargo test`, `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` are clean
 - [ ] Documentation updated where it says something different now

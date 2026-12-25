@@ -48,17 +48,21 @@
   color: "7057ff"
   description: "Relates to performance point calculation"
 
+- name: "Scope: Rulesets"
+  color: "5319e7"
+  description: "Relates to a game mode outside mods and pp"
+
+- name: "Scope: Scoring"
+  color: "006b75"
+  description: "Relates to scoring"
+
 - name: "Scope: CI"
   color: "0e8a16"
   description: "Relates to CI/CD pipelines or GitHub Actions"
 
 - name: "Scope: Packaging"
   color: "fbca04"
-  description: "Relates to pyproject.toml, build, or release"
-
-- name: "Scope: Typing"
-  color: "1d76db"
-  description: "Relates to type hints or mypy compliance"
+  description: "Relates to Cargo.toml, build, or release"
 
 # Priority
 - name: "Priority: Critical"
@@ -129,7 +133,7 @@
 
 - name: "PR: Needs Rebase"
   color: "fbca04"
-  description: "Branch needs to be rebased on main"
+  description: "Branch needs to be rebased on master"
 
 - name: "PR: Do Not Merge"
   color: "b60205"
@@ -197,10 +201,6 @@
 - name: "Review: Needs Docs"
   color: "0075ca"
   description: "Missing or incomplete documentation"
-
-- name: "Review: Needs Types"
-  color: "1d76db"
-  description: "Missing type hints or mypy errors"
 
 - name: "Review: Security Concern"
   color: "b60205"

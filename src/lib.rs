@@ -20,29 +20,55 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-//! A Rust library for osu! beatmaps: parsing, mods, star rating and
-//! performance points.
-//!
-//! The module tree follows the same shape as the rest of ParseCore, so that a
-//! reader can move between the two without translating: `Beatmaps` decodes and
-//! writes files, `Rulesets` holds each mode's objects, conversion, skills and
-//! scoring, `Scoring` describes a score, and `Utils` carries the arithmetic
-//! everything else is built on.
-//!
-//! # Precision
-//!
-//! Star ratings and performance points are identical, to the last bit, to the
-//! ones the game awards. Much of the geometry runs in [`f32`] and narrows at
-//! every step rather than at the end. Where a value is deliberately held at one
-//! width or the other, it is spelled out in the type rather than left to a
-//! conversion, and the places where the two mix are commented.
+#![doc = include_str!("../README.md")]
 
-#![forbid(unsafe_code)]
-#![allow(non_snake_case)]
-#![allow(non_upper_case_globals)]
+pub mod catch;
+mod classic;
+pub mod mania;
+mod map;
+mod math;
+mod mods;
+pub mod osu;
+mod path;
+mod result;
+mod score;
+mod skill;
+mod slider;
+pub mod taiko;
 
-pub mod Audio;
-pub mod Beatmaps;
-pub mod Rulesets;
-pub mod Scoring;
-pub mod Utils;
+pub use classic::ClassicScore;
+pub use map::{
+    Bank, Beat, Beatmap, Break, Effect, Extras, HitObject, Kind, Metadata, Mode, Settings, Slider, Sound, SoundSet, Speed, Timing,
+};
+pub use math::Point;
+pub use mods::{Mod, ModKind, Mods, Value};
+pub use path::{Curve, Node, Path};
+pub use result::{Difficulty, Notes, Performance, Windows};
+pub use score::{Hits, Score};
+
+/// What can go wrong.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Error {
+    /// These letters are no mod of this mode.
+    UnknownMod(String),
+    /// A setting of a mod got a value that it can't have.
+    BadSetting(String),
+    /// The result would depend on chance, or on something that this library doesn't know.
+    NotSupported(Mod),
+    /// Maps that weren't made for osu! can only be played in their own mode.
+    WrongMode,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownMod(letters) => write!(f, "there is no mod {letters} in this mode"),
+            Self::BadSetting(setting) => write!(f, "{setting} can't have this value"),
+            Self::NotSupported(one) => write!(f, "{} isn't supported", one.name()),
+            Self::WrongMode => f.write_str("this map can only be played in its own mode"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
