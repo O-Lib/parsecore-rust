@@ -15,10 +15,16 @@
 
 ### Overview
 
+> [!NOTE]
+> You are on the `pp-dev` branch. Its stars and pp are the ones of osu!'s own
+> [`pp-dev` branch](https://github.com/ppy/osu/tree/pp-dev) at commit `a81848d82a`, which the game doesn't use yet. For
+> the stars and pp that players get today, use
+> [`master`](https://github.com/O-Lib/parsecore-rust/tree/master).
+
 ParseCore-Rust reads and writes `.osu` beatmaps and calculates star ratings and performance points for all four game
 modes: osu!, taiko, catch and mania, including converts and the full mod system.
 
-The values are **bit for bit identical** to the ones the game awards. The library can do what
+The values are **bit for bit identical** to the ones of that branch. The library can do what
 [ParseCore for Python](https://github.com/O-Lib/parsecore) and
 [ParseCore-JS](https://github.com/O-Lib/parsecore-js) can do, but has its own design with one type for a map and one
 call for the stars.
@@ -36,14 +42,16 @@ call for the stars.
 
 ParseCore needs Rust 1.88 or newer.
 
+To use this branch:
+
 ```bash
-cargo add parsecore
+cargo add --git https://github.com/O-Lib/parsecore-rust --branch pp-dev
 ```
 
-Until the first release is on crates.io, or if you want the newest version:
+The releases on crates.io have the stars and pp of today's game:
 
 ```bash
-cargo add --git https://github.com/O-Lib/parsecore-rust
+cargo add parsecore
 ```
 
 ### Quick start
@@ -133,11 +141,12 @@ If strangers can send you maps, check `map.is_extreme()` before you rate one.
 
 ### Accuracy
 
-We compared every value with the game itself, osu! 2026.1204.0, without any rounding:
+We built osu!'s `pp-dev` branch and compared our stars and pp with it, without any rounding. Everything else hasn't
+changed since osu! 2026.1204.0, so we compared it with that version:
 
 | | Compared | Different |
 |---|---|---|
-| stars, their parts, pp and its parts: 254 real maps and many random ones, with all kinds of mods | 141,291 values | 0 |
+| stars, their parts, pp and its parts: 19 real maps and thousands of random ones, with all kinds of mods | 2.6 million values | 0 |
 | scores from before lazer: points, bonus and multipliers | 2,564 maps with mods | 0 |
 | notes in every mode, and hit windows | 1,962 maps with mods | 0 |
 | maps that were read, written and read again | 254 real maps | 0 |
