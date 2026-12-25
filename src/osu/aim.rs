@@ -33,6 +33,7 @@ use crate::{
 };
 
 /// The aim skill, once with sliders and once as if only their heads counted.
+#[derive(Clone)]
 pub(super) struct Aim {
     pub with_sliders: Strain,
     pub heads_only: Strain,
@@ -49,8 +50,9 @@ pub(super) struct Aim {
 }
 
 /// One strain of aiming. There is one with sliders and one without.
+#[derive(Clone)]
 pub(super) struct Strain {
-    now: f64,
+    pub now: f64,
     last_time: f64,
     stretches: Stretches,
     all: Vec<f64>,
