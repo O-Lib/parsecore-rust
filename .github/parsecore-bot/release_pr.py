@@ -145,7 +145,10 @@ def _run_ci() -> int:
     _put(repo, CHANGELOG_PATH, merged_body, branch, f"docs: changelog for {version}")
 
     title = f"release: v{version}"
-    pr_body = f"Automated release PR.\n\n{section}"
+    pr_body = (
+        f"This gets version {version} ready: it updates the version number and the changelog.\n\n"
+        f"After merging, publish a GitHub release with the tag `v{version}` to put it on crates.io.\n\n{section}"
+    )
     existing_pr = list(repo.get_pulls(state="open", head=f"{repo.owner.login}:{branch}"))
     if existing_pr:
         existing_pr[0].edit(title=title, body=pr_body)
