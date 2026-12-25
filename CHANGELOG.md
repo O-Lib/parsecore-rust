@@ -1,5 +1,20 @@
 # Changelog
 
+## pp-dev
+
+The stars and pp on this branch are the ones of osu!'s own `pp-dev` branch at commit a81848d82a. The game doesn't use them yet.
+
+### Features
+- **osu:** aim, speed, reading and Flashlight are rated in a new way. Spinners now count for aim, and speed has a separate part for stamina
+- **taiko:** small corrections to how colour and rhythm changes are rated
+- **catch:** repeated patterns are worth less, and the bonus for catches at the last moment starts earlier. Long maps only get a length bonus with Flashlight
+- **mania:** hard parts count for as long as they really last, no longer in fixed sections of 400 ms
+
+### Bug fixes
+- **mods:** Difficulty Adjust with AR 10.5 gives the same stars as in osu!
+- **mods:** Hidden gives the full Flashlight bonus even if only the approach circles fade
+- **mods:** settings of Double Time, Half Time, Deflate and Magnetised are rounded like in osu!
+
 ## 1.0.0
 
 We rebuilt ParseCore from scratch, with its own structure and a much smaller API.
