@@ -1,53 +1,53 @@
 {
   "bot_name": "ParseCore Bot",
   "templates": {
-    "header": "## {bot_name} automated review\n\nThis pull request was checked automatically. The review re-runs on every push and edit.",
-    "verdict_pass": "**Result: all checks passed.** A maintainer will review the change shortly.",
-    "verdict_fail": "**Result: changes requested.** One or more required checks did not pass. Please address the items marked *Fail* below.",
-    "verdict_warn": "**Result: passed with remarks.** No blocking problems; please review the *Warning* items below.",
-    "footer": "\n---\n<sub>Automated check. Configuration: <code>.github/parsecore-bot/config.json</code>. Override switch: <code>[skip-comment-check]</code> in the PR description.</sub>"
+    "header": "## {bot_name} review\n\nThis check runs again after every push and whenever you edit the title or description.",
+    "verdict_pass": "**All checks passed.** A maintainer will look at your change soon.",
+    "verdict_fail": "**Some things need fixing.** At least one required check failed. You can see what to change under *Required fixes*.",
+    "verdict_warn": "**Passed, with a few remarks.** Nothing is blocking this pull request, but please look at the checks marked *Warning*.",
+    "footer": "\n---\n<sub>The checks are set up in <code>.github/parsecore-bot/config.json</code>.</sub>"
   },
   "checks": {
     "title": {
       "enabled": true,
       "blocking": true,
       "pattern": "^(feat|fix|docs|style|refactor|perf|test|chore|revert)(\\((beatmap|osu|taiko|catch|mania|mods|pp|scoring|readme|docs|ci|packaging)\\))?(!)?: .{1,72}$",
-      "pass": "Title follows Conventional Commits.",
-      "fail": "The title must follow Conventional Commits: `type(scope): subject`, for example `fix(catch): work the hyper-dash grace period out at single precision`. Scopes: beatmap, osu, taiko, catch, mania, mods, pp, scoring, readme, docs, ci, packaging."
+      "pass": "The title follows Conventional Commits.",
+      "fail": "Please write the title as `type(scope): subject`, for example `fix(catch): correct the hyper dash timing`. The type can be feat, fix, docs, style, refactor, perf, test, chore or revert. The scope is optional and can be beatmap, osu, taiko, catch, mania, mods, pp, scoring, readme, docs, ci or packaging. Keep the subject to 72 characters or less."
     },
     "template": {
       "enabled": true,
       "blocking": true,
-      "pass": "The PR template is filled out.",
-      "fail": "Please complete the PR template: provide a Summary, tick at least one Type of Change, and complete the Checklist."
+      "pass": "The template is filled out.",
+      "fail": "Please fill out the template: write a short summary, tick at least one type of change and go through the checklist."
     },
     "parity": {
       "enabled": true,
       "blocking": true,
-      "pass": "An accuracy statement is provided for the changed calculations.",
-      "fail": "This PR touches code that can change a computed value, but the Accuracy section is empty or marked N/A. Say which values the change can affect, and how you checked them against the values the game awards.",
-      "skip": "Nothing here can change a computed value, so an accuracy statement is not required."
+      "pass": "The Accuracy section says how the values were checked.",
+      "fail": "This changes code in `src/` that can affect the calculated values, but the Accuracy section is empty or says N/A. Please write which values can change and how you compared them with the game.",
+      "skip": "No code in `src/` was changed, so this isn't needed."
     },
     "docs": {
       "enabled": true,
       "blocking": false,
-      "pass": "Public API changed and the docs were updated alongside it.",
-      "fail": "This PR adds or changes a public item under `src/` but no docs or README were updated. If the change is user-visible, please update the relevant documentation. This is a reminder only and does not block the review.",
-      "skip": "No public API surface changes were detected; a docs update is not required."
+      "pass": "The public API changed, and so did the docs.",
+      "fail": "This adds or changes something public in `src/`, but the docs are still the same. If users will notice the change, please update the README or the docs. This is only a reminder and doesn't block anything.",
+      "skip": "No changes to the public API were found, so the docs can stay as they are."
     },
     "comment_policy": {
       "enabled": false,
       "blocking": true,
-      "pass": "No inline comments were added to parsecore code.",
-      "fail": "This PR adds `//` comments inside `src/`. Please move an explanation into the doc comment of the thing it explains, or into the PR description. Add `[skip-comment-check]` to the description if this is a false positive.",
+      "pass": "No `//` comments were added in `src/`.",
+      "fail": "This adds `//` comments in `src/`. Please move them into a doc comment or into the description of the pull request. If the bot got this wrong, add `[skip-comment-check]` to the description.",
       "skip_marker": "[skip-comment-check]"
     },
     "size": {
       "enabled": true,
       "blocking": false,
       "warn_added_lines": 800,
-      "pass": "The PR size is reviewable.",
-      "fail": "This PR adds more than {limit} lines. Consider splitting it into smaller, focused PRs; large diffs slow review and increase parity risk."
+      "pass": "The size is fine for a review.",
+      "fail": "This adds more than {limit} lines. If you can, please split it into smaller pull requests. They are quicker to review, and wrong values are easier to spot."
     }
   }
 }
