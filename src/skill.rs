@@ -22,24 +22,24 @@
 
 //! What all difficulty skills have in common: strain that fades, and how its peaks are added up.
 
-use std::collections::VecDeque;
+use std::{cmp::Reverse, collections::VecDeque};
 
 use crate::math::{add_up, logistic, pow};
 
 /// Remembers the last answers to a slow question. Rhythms repeat, so there are only a few different ones.
 #[derive(Clone)]
-pub(crate) struct Known([(f64, f64); 16]);
+pub(crate) struct Known<const PLACES: usize = 16>([(f64, f64); PLACES]);
 
-impl Known {
+impl<const PLACES: usize> Known<PLACES> {
     /// Nothing is known yet.
     pub fn new() -> Self {
-        Self([(f64::NAN, 0.0); 16])
+        Self([(f64::NAN, 0.0); PLACES])
     }
 
     /// The answer for `x`. It is only worked out if it isn't known.
     pub fn get(&mut self, x: f64, work_out: impl FnOnce() -> f64) -> f64 {
         // Mixes the digits, so that numbers close to each other get different places.
-        let known = &mut self.0[(x.to_bits().wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 60) as usize];
+        let known = &mut self.0[(x.to_bits().wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 48) as usize % PLACES];
         if known.0 != x {
             *known = (x, work_out());
         }
@@ -110,10 +110,16 @@ pub(crate) fn sort_down(values: &mut [f64]) {
     values.sort_unstable_by(|a, b| b.total_cmp(a));
 }
 
+/// Leaves out everything that isn't above zero, and sorts the rest from the highest to the lowest.
+fn keep_positive(values: &mut Vec<f64>) {
+    values.retain(|value| *value > 0.0);
+    // Above zero the bits of a number are in the same order as the number itself, and faster to compare.
+    values.sort_unstable_by_key(|value| Reverse(value.to_bits()));
+}
+
 /// Adds up peaks, the highest one counts the most.
 pub(crate) fn weigh(mut peaks: Vec<f64>, decay: f64) -> f64 {
-    peaks.retain(|peak| *peak > 0.0);
-    sort_down(&mut peaks);
+    keep_positive(&mut peaks);
     let (mut total, mut weight) = (0.0, 1.0);
     for peak in peaks {
         total += peak * weight;
@@ -142,6 +148,7 @@ pub(crate) struct Stretches {
     peak: f64,
     /// Sorted, the highest one first.
     peaks: Vec<Peak>,
+    last_place: usize,
     total: f64,
     waiting: VecDeque<(f64, f64)>,
 }
@@ -156,7 +163,7 @@ impl Stretches {
 
     /// No sections yet.
     pub fn new() -> Self {
-        Self { begin: f64::NAN, end: 0.0, peak: 0.0, peaks: Vec::new(), total: 0.0, waiting: VecDeque::new() }
+        Self { begin: f64::NAN, end: 0.0, peak: 0.0, peaks: Vec::new(), last_place: 0, total: 0.0, waiting: VecDeque::new() }
     }
 
     /// Keeps the current peak and forgets the lowest ones that count for nothing any more.
@@ -171,22 +178,35 @@ impl Stretches {
 
     /// Puts the current peak in its place among the others.
     fn insert(&mut self, length: f64) {
-        let place = self.peaks.partition_point(|peak| peak.value >= self.peak);
-        self.peaks.insert(place, Peak { value: self.peak, length: length.round_ties_even() });
+        let peak = Peak { value: self.peak, length: length.round_ties_even() };
+        // Most peaks of a long map are lower than all that are kept.
+        if self.peaks.last().is_none_or(|lowest| lowest.value >= peak.value) {
+            return self.peaks.push(peak);
+        }
+        // Strain rises in small steps, so the place is close to the last one.
+        let mut place = self.last_place.min(self.peaks.len());
+        while place > 0 && self.peaks[place - 1].value < peak.value {
+            place -= 1;
+        }
+        while self.peaks.get(place).is_some_and(|other| other.value >= peak.value) {
+            place += 1;
+        }
+        self.peaks.insert(place, peak);
+        self.last_place = place;
     }
 
-    /// Closes all sections that end before `time`. `left_at` tells what is left of the strain when a new one starts.
-    pub fn go_to(&mut self, time: f64, mut left_at: impl FnMut(f64) -> f64) {
+    /// Closes all sections that end before `time`. `now` is the strain of the last note, and `left_after` tells how much of
+    /// it is left after some milliseconds.
+    pub fn go_to(&mut self, time: f64, now: f64, last_time: f64, mut left_after: impl FnMut(f64) -> f64) {
         while time > self.end {
             self.save(self.end - self.begin);
             self.begin = self.end;
-            self.peak = left_at(self.begin);
-            self.end = match self.waiting.pop_front() {
-                Some((strain, start)) => {
-                    self.peak = self.peak.max(strain);
-                    start + Self::LONGEST
-                }
-                None => self.begin + Self::LONGEST,
+            let passed = self.begin - last_time;
+            (self.peak, self.end) = match self.waiting.pop_front() {
+                // What is left can't be more than what there was.
+                Some((strain, start)) if strain >= now && passed >= 0.0 => (strain, start + Self::LONGEST),
+                Some((strain, start)) => ((now * left_after(passed)).max(strain), start + Self::LONGEST),
+                None => (now * left_after(passed), self.begin + Self::LONGEST),
             };
         }
     }
@@ -232,8 +252,7 @@ impl Harmonic {
 
     /// The sum and the sum of its weights.
     pub fn sum(&self, mut values: Vec<f64>, scale: f64) -> (f64, f64) {
-        values.retain(|value| *value > 0.0);
-        sort_down(&mut values);
+        keep_positive(&mut values);
         let (mut total, mut weights) = (0.0, 0.0);
         for (index, (value, power)) in values.iter().zip(&self.powers).enumerate() {
             let extra = scale / (1 + index) as f64;
