@@ -158,10 +158,8 @@ fn effort(steps: &[Step], spare: Option<f32>, rate: f64) -> f64 {
     };
     effort *= pow_whole(0.7, before.iter().rev().take(10).take_while(even).count() as u32);
 
-    let left = spare.unwrap_or(0.0);
-    if left <= 20.0 {
-        let edge = if spare.is_some() { 5.7 } else { 0.0 };
-        effort *= 1.0 + edge * f64::from((20.0 - left) / 20.0) * pow((here.time * rate).min(265.0) / 265.0, 1.5);
+    if let Some(left) = spare.filter(|left| *left <= 20.0) {
+        effort *= 1.0 + 5.7 * f64::from((20.0 - left) / 20.0) * pow((here.time * rate).min(265.0) / 265.0, 1.5);
     }
     if let [.., second, last] = before {
         let there_and_back = here.exact == -last.exact && last.exact == -second.exact;
