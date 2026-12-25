@@ -24,7 +24,7 @@
 
 mod made_up;
 
-use parsecore::{Beatmap, Mod, Mode, Mods};
+use parsecore::{Beatmap, Hits, Mod, Mode, Mods};
 
 #[test]
 fn old_scores_tell_their_combo_breaks() {
@@ -40,6 +40,57 @@ fn old_scores_tell_their_combo_breaks() {
     };
     // The same hits, but the combo was broken more often.
     assert!(pp(best.accuracy + best.combo / 50) < pp(best.accuracy + best.combo / 2));
+}
+
+#[test]
+fn old_scores_without_sliders_only_lose_combo_by_misses() {
+    let map: Beatmap = made_up::other(4).parse().unwrap();
+    assert_eq!(map.counts()[1], 0);
+    let difficulty = map.difficulty(Mode::Osu, &Mods::none().with(Mod::Classic)).unwrap();
+    let mut score = made_up::played(&difficulty.perfect_score(), Mode::Osu);
+    for points in [None, Some(1), Some(1_000_000)] {
+        score.classic_points = points;
+        let parsecore::Performance::Osu(performance) = difficulty.performance(&score) else { panic!("not osu!") };
+        assert_eq!(performance.effective_misses, f64::from(score.hits.miss));
+    }
+}
+
+#[test]
+fn old_scores_know_what_mods_were_worth() {
+    let map: Beatmap = made_up::map(0, 100).parse().unwrap();
+    for (letters, multiplier) in [("NM", 1.0), ("SO", 0.9), ("RX", 0.0), ("AP", 0.0)] {
+        assert_eq!(map.classic_score(Mode::Osu, &Mods::parse(letters, Mode::Osu).unwrap()).unwrap().multiplier, multiplier);
+    }
+}
+
+#[test]
+fn missing_everything_is_worth_nothing() {
+    for mode in Mode::ALL {
+        let map: Beatmap = made_up::map(mode as u8, 100).parse().unwrap();
+        let difficulty = map.difficulty(mode, &Mods::none()).unwrap();
+        let mut score = difficulty.perfect_score();
+        let miss = score.hits.great + score.hits.perfect;
+        (score.accuracy, score.combo, score.hits) = (0.0, 0, Hits { miss, ..Hits::default() });
+        assert_eq!(difficulty.pp(&score), 0.0, "{mode:?}");
+    }
+    // Nothing to hit at all, but points for it.
+    let nothing = Beatmap::default().difficulty(Mode::Osu, &Mods::none().with(Mod::Classic)).unwrap();
+    assert_eq!(nothing.pp(&parsecore::Score { classic_points: Some(1000), ..nothing.perfect_score() }), 0.0);
+}
+
+#[test]
+fn mania_was_judged_differently_before_lazer() {
+    // The same overall difficulty of 8.3 twice, once made for mania and once for osu!.
+    for (native, mods, expected) in [
+        (3, "CL", [16.5, 39.5, 72.5, 102.5, 126.5, 163.5]),
+        (0, "CL", [16.5, 34.5, 67.5, 97.5, 121.5, 158.5]),
+        (0, "CLEZ", [22.5, 47.5, 93.5, 135.5, 169.5, 221.5]),
+        (0, "CLHR", [11.5, 24.5, 47.5, 69.5, 86.5, 112.5]),
+    ] {
+        let map: Beatmap = made_up::map(native, 50).parse().unwrap();
+        let windows = map.difficulty(Mode::Mania, &Mods::parse(mods, Mode::Mania).unwrap()).unwrap().windows();
+        assert_eq!([windows.perfect, windows.great, windows.good, windows.ok, windows.meh, windows.miss], expected, "{native} {mods}");
+    }
 }
 
 #[test]
