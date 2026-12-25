@@ -30,7 +30,7 @@ use crate::{
     math::{between, logistic, pow},
     mods::{Mod, Mods},
     score::{Hits, Score},
-    skill::{Fade, Sections, weigh},
+    skill::{Fade, Stretches, weigh_long},
 };
 pub use notes::Note;
 use notes::{Board, keys};
@@ -112,7 +112,7 @@ pub(crate) fn difficulty(map: &Beatmap, mods: &Mods) -> Difficulty {
     if let Some(first) = board.notes.first() {
         let rate = mods.rate_between(first.time, board.notes.iter().map(|note| note.end).fold(f64::MIN, f64::max));
         old_sort(&mut board.notes);
-        result.stars = strain(&board, rate) * 0.018;
+        result.stars = strain(&board, rate) * 0.019;
     }
     result
 }
@@ -120,15 +120,17 @@ pub(crate) fn difficulty(map: &Beatmap, mods: &Mods) -> Difficulty {
 /// How hard it is to press all these keys, all in all.
 fn strain(board: &Board, rate: f64) -> f64 {
     let (mut own_fade, mut fade) = (Fade::new(0.125), Fade::new(0.3));
-    let mut sections = Sections::new(400.0);
+    let mut stretches = Stretches::new();
     // The start and end of the last note of every column.
     let mut before: Vec<Option<(f64, f64)>> = vec![None; board.keys as usize];
     let mut own = vec![0.0; board.keys as usize];
-    let (mut highest, mut all, mut now) = (0.0_f64, 1.0, 0.0);
+    let (mut highest, mut all) = (0.0_f64, 1.0);
     for pair in board.notes.windows(2) {
         let (last_start, start, end) = (pair[0].time / rate, pair[1].time / rate, pair[1].end / rate);
         let delta = (pair[1].time - pair[0].time) / rate;
-        sections.go_to(start, |time| highest * own_fade.after(time - last_start) + all * fade.after(time - last_start));
+        if stretches.started() {
+            stretches.go_to(start, |time| highest * own_fade.after(time - last_start) + all * fade.after(time - last_start));
+        }
 
         let (mut held, mut crossed, mut closest) = (1.0, false, (end - start).abs());
         for (from, to) in before.iter().flatten() {
@@ -145,11 +147,10 @@ fn strain(board: &Board, rate: f64) -> f64 {
         highest = if delta <= 1.0 { highest.max(own[column]) } else { own[column] };
         let release = if crossed { logistic(closest, 30.0, 0.27, 1.0) } else { 0.0 };
         all = all * fade.after(delta) + (1.0 + release) * held;
-        now += highest + all - now;
-        sections.add(now);
+        stretches.add(start, highest + all);
         before[column] = Some((start, end));
     }
-    weigh(sections.finish(), 0.9)
+    if stretches.started() { weigh_long(&stretches.finish()) } else { 0.0 }
 }
 
 /// Sorts by whole milliseconds. Notes at the same time end up in the order that the first .NET would leave them in.
