@@ -1,76 +1,99 @@
-name: 🎯 PP / Star Rating Mismatch
-description: parsecore computes a different pp or star rating than expected
+name: Wrong stars or pp
+description: Report a star rating or pp value that differs from the game.
 labels: ["Type: Bug", "Scope: PP", "Status: Needs Triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        **Before you report, please check:**
-        1. ParseCore matches **the value the game itself awards**. Third-party calculators, bots and websites often lag behind after a rework, so a difference to *them* is usually not a bug.
-        2. Right after a rework, even the website temporarily shows **old** values while millions of beatmaps and billions of scores are recalculated.
+        ParseCore should give the same values as the current version of osu!. Please compare it with the game before you report a difference:
 
-        A report is valid when ParseCore differs from what the game awards for a newly set score.
+        - Bots, websites and other calculators may still use an older version of the pp system.
+        - After a pp rework, the osu! website can show old values until all scores have been recalculated. A newly set score has the current value.
   - type: input
     id: beatmap
     attributes:
       label: Beatmap
-      description: Beatmap ID or link (attach the `.osu` if it's not on the website)
-      placeholder: "https://osu.ppy.sh/beatmaps/5514993"
+      description: Link the difficulty. If it isn't on the osu! website, attach the `.osu` file as a ZIP under "Additional information".
+      placeholder: https://osu.ppy.sh/beatmaps/5514993
     validations:
       required: true
-  - type: input
-    id: ruleset
+  - type: dropdown
+    id: mode
     attributes:
-      label: Ruleset & convert?
-      placeholder: "osu! native / osu!→mania convert / ..."
+      label: Game mode
+      description: For a converted map, choose the mode it was played in.
+      options:
+        - osu!
+        - osu!taiko
+        - osu!catch
+        - osu!mania
+        - osu!taiko (converted from osu!)
+        - osu!catch (converted from osu!)
+        - osu!mania (converted from osu!)
     validations:
       required: true
   - type: input
     id: mods
     attributes:
       label: Mods
-      placeholder: "HDDT (lazer score with CL)"
-    validations:
-      required: true
-  - type: textarea
-    id: score
-    attributes:
-      label: Score statistics
-      description: Full hit statistics great/ok/meh/miss, combo, slider tail hits & large ticks (lazer), legacy total score (stable).
-      placeholder: |
-        great: 194, ok: 0, meh: 0, miss: 0
-        combo: 277 / 277
-        slider_tail_hit: 68, large_tick_hit: 15
-        lazer score: yes
+      description: Include any changed settings, such as a custom speed. Write "none" if no mods were used.
+      placeholder: HDDT
     validations:
       required: true
   - type: textarea
     id: values
     attributes:
-      label: Expected vs. actual value
-      description: What does parsecore compute, what does the game award, and where did you read the expected value?
+      label: Values
+      description: Give both values and tell us where you found the one from the game.
       placeholder: |
-        parsecore: 419.98pp
-        in-game (score set today): 421.30pp
-        source: score page on osu.ppy.sh
+        ParseCore: 419.98 pp
+        osu!: 421.30 pp
+        Source: score page of a score set today
     validations:
       required: true
   - type: textarea
+    id: score
+    attributes:
+      label: Score
+      description: List the accuracy, combo and all hit results. For a score from before lazer, add the total score too. You can leave this empty if only the star rating is wrong.
+      placeholder: |
+        Set in: lazer
+        Accuracy: 98.50%
+        Combo: 277 / 277
+        Great: 190, ok: 4, meh: 0, miss: 0
+        Slider ends: 68, slider ticks and repeats: 15
+  - type: textarea
     id: code
     attributes:
-      label: Your parsecore call
+      label: Your code
+      description: Show how you calculate the value.
       render: rust
       placeholder: |
-        let difficulty = map.difficulty(Mode::Osu, &Mods::parse("HDDT", Mode::Osu)?)?;
+        let mods = Mods::parse("HDDT", Mode::Osu)?;
+        let difficulty = map.difficulty(Mode::Osu, &mods)?;
+
         let mut score = difficulty.perfect_score();
         score.combo = 277;
-        let pp = difficulty.pp(&score);
+        println!("{} stars, {} pp", difficulty.stars(), difficulty.pp(&score));
     validations:
       required: true
   - type: input
     id: version
     attributes:
-      label: parsecore version
-      placeholder: "1.2.3"
+      label: ParseCore version and operating system
+      description: Run `cargo tree -p parsecore`. If you installed it from GitHub, include the commit.
+      placeholder: 1.0.0, Windows 11 (x86_64)
     validations:
       required: true
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional information
+      description: Add screenshots, attachments or anything else that could help us.
+  - type: checkboxes
+    id: checked
+    attributes:
+      label: Confirmation
+      options:
+        - label: I compared the value with the current version of osu!, not with another calculator.
+          required: true
