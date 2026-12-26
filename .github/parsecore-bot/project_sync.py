@@ -68,7 +68,7 @@ query($owner: String!, $repo: String!, $number: Int!) {
         labels(first: 100) { nodes { name } }
         assignees(first: 10) { nodes { login } }
         assignedBefore: timelineItems(first: 1, itemTypes: [ASSIGNED_EVENT]) { nodes { kind: __typename } }
-        reviews: latestOpinionatedReviews(first: 50, writersOnly: true) { nodes { state } }
+        reviews: latestOpinionatedReviews(first: 50, writersOnly: true) { nodes { state author { login } } }
         files(first: 100) { totalCount nodes { path } }
         projectItems(first: 20, includeArchived: true) { nodes { ...itemParts } }
       }
@@ -191,18 +191,29 @@ def is_dropped(content: dict) -> bool:
     return content.get("stateReason") in {"NOT_PLANNED", "DUPLICATE"}
 
 
-def _review_state(content: dict) -> str | None:
-    states = {review["state"] for review in _nodes(content.get("reviews"))}
+def _review_state(cfg: dict, content: dict) -> str | None:
+    """Return ``changes``, ``approved``, ``partly``, ``dismissed`` or ``None``.
+
+    Every maintainer has to approve, except for the author: GitHub doesn't let
+    anyone approve their own pull request.
+    """
+    reviews = _nodes(content.get("reviews"))
+    states = {review["state"] for review in reviews}
     if "CHANGES_REQUESTED" in states:
         return "changes"
-    return "approved" if "APPROVED" in states else None
+    if "APPROVED" in states:
+        approved = {(r.get("author") or {}).get("login") for r in reviews if r["state"] == "APPROVED"}
+        needed = set(cfg["assign"]["maintainers"]) - {(content.get("author") or {}).get("login")}
+        return "approved" if needed <= approved else "partly"
+    return "dismissed" if "DISMISSED" in states else None
 
 
 def next_status(cfg: dict, content: dict, values: dict[str, str], reopened: bool = False) -> str | None:
     """Return the status an item should have, or ``None`` to leave it alone.
 
     Items usually only move forward, so a card that a maintainer has moved ahead
-    stays there. Drafts, requested changes and reopened issues can go back.
+    stays there. Drafts, requested changes, withdrawn approvals and reopened
+    issues can go back.
     """
     status, fields = cfg["status"], cfg["fields"]
     order = [status[key] for key in
@@ -227,10 +238,14 @@ def next_status(cfg: dict, content: dict, values: dict[str, str], reopened: bool
         return None
 
     if is_pull:
-        review = _review_state(content)
+        review = _review_state(cfg, content)
         if content["isDraft"] or review == "changes":
             return status["progress"] if current != status["progress"] else None
-        return forward(status["approved" if review == "approved" else "ready"])
+        if review == "approved":
+            return forward(status["merged"])
+        if rank >= order.index(status["merged"]):
+            rank = -1
+        return forward(status["approved" if review == "partly" else "ready"])
 
     if reopened or rank >= order.index(status["merged"]):
         rank = -1
@@ -295,9 +310,9 @@ def field_values(cfg: dict, content: dict, values: dict[str, str], reopened: boo
         return changes
 
     fill("planned", options["no" if reason else "yes"])
-    review = "approved" if content["merged"] else _review_state(content)
+    review = "approved" if content["merged"] else _review_state(cfg, content)
     if review:
-        replace("approval", options["approved" if review == "approved" else "rejected"])
+        replace("approval", options[{"approved": "approved", "changes": "rejected"}.get(review, "waiting")])
     else:
         fill("approval", options["waiting"])
     if re.match(r"[a-z]+(\([^)]*\))?!:", content["title"]) or labels & {"Breaking Change", "Semver: Major"}:
@@ -522,9 +537,10 @@ def _issue(**changes: Any) -> dict:
 
 def _pull(**changes: Any) -> dict:
     paths = changes.pop("paths", ["src/catch/pp.rs"])
-    states = changes.pop("reviews", [])
+    reviews = changes.pop("reviews", {})
     pull = {"kind": "PullRequest", "title": "fix(pp): correct a value", "isDraft": False, "merged": False,
-            "baseRefName": "master", "headRefName": "fix", "reviews": {"nodes": [{"state": s} for s in states]},
+            "baseRefName": "master", "headRefName": "fix", 
+            "reviews": {"nodes": [{"state": s, "author": {"login": who}} for who, s in reviews.items()]},
             "files": {"totalCount": len(paths), "nodes": [{"path": p} for p in paths]}}
     return _issue(**(pull | changes))
 
@@ -557,8 +573,22 @@ def _self_test(cfg: dict) -> int:
     check("draft", moved(_pull(isDraft=True)), status["progress"])
     check("draft again", moved(_pull(isDraft=True), "approved"), status["progress"])
     check("ready for review", moved(_pull(), "progress"), status["ready"])
-    check("approved", moved(_pull(reviews=["APPROVED"]), "ready"), status["approved"])
-    check("changes requested", moved(_pull(reviews=["APPROVED", "CHANGES_REQUESTED"]), "approved"), status["progress"])
+    first, second = cfg["assign"]["maintainers"]
+    ours = {"author": {"login": first, "kind": "User"}, "reviews": {second: "APPROVED"}}
+    both = {first: "APPROVED", second: "APPROVED"}
+    check("our own needs one approval", moved(_pull(**ours), "ready"), status["merged"])
+    check("our own that was stuck", moved(_pull(**ours), "approved"), status["merged"])
+    check("others need both, one approved", moved(_pull(reviews={second: "APPROVED"}), "ready"), status["approved"])
+    check("others need both, both approved", moved(_pull(reviews=both), "approved"), status["merged"])
+    check("someone else can't replace a maintainer",
+          moved(_pull(reviews={first: "APPROVED", "octodog": "APPROVED"}), "ready"), status["approved"])
+    check("approval withdrawn", moved(_pull(**ours | {"reviews": {second: "DISMISSED"}}), "merged"), status["ready"])
+    check("changes requested", moved(_pull(reviews={first: "APPROVED", second: "CHANGES_REQUESTED"}), "approved"),
+          status["progress"])
+    for label, reviews, answer in (("one of two", {second: "APPROVED"}, "waiting"), ("both", both, "approved"),
+                                   ("changes", {second: "CHANGES_REQUESTED"}, "rejected")):
+        check(f"approval field, {label}", field_values(cfg, _pull(reviews=reviews), {})[fields["approval"]],
+              cfg["options"][answer])
     check("merged to master", moved(_pull(closed=True, merged=True), "approved"), status["merged"])
     check("merged to release", moved(_pull(closed=True, merged=True, baseRefName=cfg["live_branch"])), status["live"])
     check("deployed stays deployed", moved(_pull(closed=True, merged=True), "live"), None)
