@@ -51,7 +51,7 @@ ParseCore needs Rust 1.88 or newer.
 cargo add parsecore
 ```
 
-Until the first release is on crates.io, or if you want the newest version, install it from GitHub:
+To try changes that aren't on crates.io yet, install ParseCore from GitHub:
 
 ```bash
 cargo add --git https://github.com/O-Lib/parsecore-rust
