@@ -99,7 +99,7 @@ def _run_ci() -> int:
         if pull.merged_at is None:
             continue
         if since is not None and pull.merged_at <= since:
-            break
+            continue  # an old one can be near the top, because a new comment counts as an update
         merged.append(pull)
 
     labels = [name for pull in merged for name in (label.name for label in pull.labels)]
