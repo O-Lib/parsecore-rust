@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["PyGithub>=2.4"]
+# dependencies = ["PyGithub==2.11.0"]
 # ///
 from __future__ import annotations
 
@@ -99,7 +99,7 @@ def _run_ci() -> int:
         if pull.merged_at is None:
             continue
         if since is not None and pull.merged_at <= since:
-            break
+            continue  # an old one can be near the top, because a new comment counts as an update
         merged.append(pull)
 
     labels = [name for pull in merged for name in (label.name for label in pull.labels)]
@@ -113,7 +113,8 @@ def _run_ci() -> int:
     version = next_version(current, bump)
     print(f"{len(merged)} merged PR(s), bump={bump}: {current} -> {version}")
 
-    branch = f"release/v{version}"
+    # Git can't create release/v1.1.0 next to a branch called release.
+    branch = f"bot/release-v{version}"
     head_sha = repo.get_branch(default_branch).commit.sha
     try:
         repo.create_git_ref(f"refs/heads/{branch}", head_sha)

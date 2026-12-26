@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["PyGithub>=2.4"]
+# dependencies = ["PyGithub==2.11.0"]
 # ///
 from __future__ import annotations
 
