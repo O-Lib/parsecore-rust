@@ -8,8 +8,10 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
 from typing import Any
 
+CONFIG_PATH = Path(__file__).with_name("config.json")
 TRIAGE_LABEL = "Status: Needs Triage"
 
 TYPE_BY_PREFIX = {
@@ -80,6 +82,18 @@ def content_labels(title: str, is_draft: bool, filenames: list[str]) -> set[str]
     return labels
 
 
+def waiting_for(maintainers: list[str], author: str, states: dict[str, str], requested: set[str]) -> set[str]:
+    """Return who still has to review a pull request.
+
+    Once somebody has approved, every other maintainer has to as well. The
+    author is left out, because nobody can approve their own pull request.
+    """
+    approved = {name for name, state in states.items() if state == "APPROVED"}
+    if not approved:
+        return requested
+    return requested | (set(maintainers) - approved - {author})
+
+
 def open_review_update(
     current: set[str],
     is_draft: bool,
@@ -92,7 +106,7 @@ def open_review_update(
         current: The labels already on the pull request.
         is_draft: Whether the pull request is a draft.
         review_states: The latest non-comment review state per reviewer.
-        requested_reviewers: The number of still-requested reviewers.
+        requested_reviewers: The number of reviewers who still have to answer.
     """
     if is_draft:
         return [], []
@@ -116,6 +130,8 @@ def open_review_update(
         add.add("PA: Under Review")
 
     remove = [label for label in PA_LABELS if label in current and label not in add]
+    if "PR: Approved" in add:
+        remove.append(READY_LABEL)
     to_add = sorted(label for label in add if label not in current)
     return to_add, remove
 
@@ -170,8 +186,30 @@ def _run_ci() -> int:
         print("no pull request in payload; nothing to do")
         return 0
 
-    pull = repo.get_pull(pr_payload["number"])
-    issue = repo.get_issue(pull.number)
+    _update(repo, pr_payload["number"])
+    return 0
+
+
+def _run_all() -> int:
+    """Update the labels of every open pull request."""
+    from github import Github, GithubException
+
+    token = os.environ.get("GH_TOKEN") or os.environ["GITHUB_TOKEN"]
+    repo = Github(token).get_repo(os.environ["GITHUB_REPOSITORY"])
+    failed = 0
+    for number in [pull.number for pull in repo.get_pulls(state="open")]:
+        print(f"pull request {number}")
+        try:
+            _update(repo, number)
+        except GithubException as error:
+            failed += 1
+            print(f"::error::{number}: {error}")
+    return 1 if failed else 0
+
+
+def _update(repo, number: int) -> None:
+    pull = repo.get_pull(number)
+    issue = repo.get_issue(number)
     current = {label.name for label in issue.get_labels()}
 
     add: set[str] = set()
@@ -195,18 +233,21 @@ def _run_ci() -> int:
             if review.state == "COMMENTED" or review.user is None:
                 continue
             states[review.user.login] = review.state
-        requested = len(list(pull.get_review_requests()[0])) if not pull.draft else 0
+        maintainers = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))["project"]["assign"]["maintainers"]
+        requested = {user.login for user in pull.get_review_requests()[0]}
+        waiting = waiting_for(maintainers, pull.user.login if pull.user else "", states, requested)
         r_add, r_remove = open_review_update(
-            current, pull.draft, list(states.values()), requested
+            current, pull.draft, list(states.values()), len(waiting)
         )
         add.update(r_add)
-        remove.update(r_remove)
+        if READY_LABEL in r_remove:
+            add.discard(READY_LABEL)
+        remove.update(label for label in r_remove if label in current)
 
     remove -= add
     _apply(issue, sorted(add), sorted(remove))
     print("added:", sorted(add) or "none")
     print("removed:", sorted(remove) or "none")
-    return 0
 
 
 def _self_test() -> int:
@@ -255,9 +296,25 @@ def _self_test() -> int:
         (["PR: Merged"], ["PA: Under Review", "PR: Ready For Review"]),
     )
     check(
-        "approved, none requested -> PR: Approved",
-        open_review_update(set(), False, ["APPROVED"], 0),
-        (["PR: Approved"], []),
+        "approved, none requested -> PR: Approved, no longer ready for review",
+        open_review_update({"PR: Ready For Review"}, False, ["APPROVED"], 0),
+        (["PR: Approved"], ["PR: Ready For Review"]),
+    )
+    both = ["Error44s", "DevilPedrow"]
+    check(
+        "our own pull request needs one approval",
+        waiting_for(both, "Error44s", {"DevilPedrow": "APPROVED"}, set()),
+        set(),
+    )
+    check(
+        "other pull requests need both",
+        waiting_for(both, "octocat", {"DevilPedrow": "APPROVED"}, set()),
+        {"Error44s"},
+    )
+    check(
+        "one of two approved -> pending one reviewer",
+        open_review_update(set(), False, ["APPROVED"], 1),
+        (["PA: Pending One Reviewer", "PA: Under Review"], []),
     )
     return 0 if ok else 1
 
@@ -265,6 +322,8 @@ def _self_test() -> int:
 def main() -> int:
     if "--self-test" in sys.argv:
         return _self_test()
+    if "--all" in sys.argv:
+        return _run_all()
     return _run_ci()
 
 
