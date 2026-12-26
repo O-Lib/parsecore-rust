@@ -208,8 +208,8 @@ differently, so ParseCore stops them from doing that.
 
 ### Speed
 
-This is how long osu! and our three libraries take for a map with 1,000 objects, from opening the file to the pp of a
-perfect score:
+We gave osu! and our three libraries the same made-up maps with 1,000 objects, one for each mode. Each of them had to read
+the file and calculate the stars and the pp of a perfect score. All four got the same values:
 
 | | Rust | osu! (C#) | JS | Python |
 |---|---|---|---|---|
@@ -218,10 +218,11 @@ perfect score:
 | catch | 0.5 ms | 5.6 ms | 11.1 ms | 362 ms |
 | mania | 0.3 ms | 1.7 ms | 3.7 ms | 77 ms |
 
-We used one made-up map per mode, and all four gave the same stars and pp. The times are medians after a warm-up, all on the
-same PC with osu! 2026.1204.0 on .NET 10, Node.js 24.22 and Python 3.13.
+The times are medians after a warm-up, measured on the same PC with osu! 2026.1204.0 on .NET 10, Node.js 24.22 and
+Python 3.13.
 
-These are averages over 162 to 240 real maps, compared with our first Rust version. The times include reading the file:
+We also compared ParseCore-Rust with our first Rust version, on 162 to 240 real maps. These times are averages and include
+reading the file too:
 
 | | Before | Now | | Memory before | Memory now |
 |---|---|---|---|---|---|
