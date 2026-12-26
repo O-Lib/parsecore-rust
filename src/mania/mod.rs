@@ -31,7 +31,7 @@ use crate::{
     math::{between, logistic, pow, round},
     mods::{Mod, Mods},
     score::{Hits, Score},
-    skill::{Fade, Sections, weigh},
+    skill::{Fade, Stretches, weigh_long},
 };
 pub use notes::Note;
 use notes::{Board, keys};
@@ -184,7 +184,7 @@ struct Strain {
     rate: f64,
     own_fade: Fade,
     fade: Fade,
-    sections: Sections,
+    stretches: Stretches,
     /// The start and end of the last note of every column.
     before: Vec<Option<(f64, f64)>>,
     /// The strain of every column.
@@ -201,7 +201,7 @@ impl Strain {
             rate,
             own_fade: Fade::new(0.125),
             fade: Fade::new(0.3),
-            sections: Sections::new(400.0),
+            stretches: Stretches::new(),
             before: vec![None; keys],
             own: vec![0.0; keys],
             highest: 0.0,
@@ -216,7 +216,9 @@ impl Strain {
         let delta = (note.time - last.time) / self.rate;
         let Self { own_fade, fade, before, own, .. } = self;
         let (highest, all) = (self.highest, self.all);
-        self.sections.go_to(start, |time| highest * own_fade.after(time - last_start) + all * fade.after(time - last_start));
+        if self.stretches.started() {
+            self.stretches.go_to(start, self.now, last_start, |ms| highest * own_fade.after(ms) + all * fade.after(ms));
+        }
 
         let (mut held, mut crossed, mut closest) = (1.0, false, (end - start).abs());
         for (from, to) in before.iter().flatten() {
@@ -233,14 +235,15 @@ impl Strain {
         self.highest = if delta <= 1.0 { highest.max(own[column]) } else { own[column] };
         let release = if crossed { logistic(closest, 30.0, 0.27, 1.0) } else { 0.0 };
         self.all = all * fade.after(delta) + (1.0 + release) * held;
-        self.now += self.highest + self.all - self.now;
-        self.sections.add(self.now);
+        self.now = self.highest + self.all;
+        self.stretches.add(start, self.now);
         before[column] = Some((start, end));
     }
 
     /// Adds everything up.
     fn finish(self, base: Difficulty) -> Difficulty {
-        Difficulty { stars: weigh(self.sections.finish(), 0.9) * 0.018, ..base }
+        let strain = if self.stretches.started() { weigh_long(&self.stretches.finish()) } else { 0.0 };
+        Difficulty { stars: strain * 0.019, ..base }
     }
 }
 

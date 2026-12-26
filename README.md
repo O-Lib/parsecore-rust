@@ -13,12 +13,18 @@
 
 </div>
 
+> [!NOTE]
+> You are on the `pp-dev` branch. Its stars and pp are the ones of osu!'s own
+> [`pp-dev` branch](https://github.com/ppy/osu/tree/pp-dev) at commit `a81848d82a`, which the game doesn't use yet. For
+> the stars and pp that players get today, use
+> [`master`](https://github.com/O-Lib/parsecore-rust/tree/master).
+
 ### Overview
 
 ParseCore-Rust reads and writes `.osu` beatmaps and calculates star ratings and performance points for all four game
 modes: osu!, taiko, catch and mania, including converts and the full mod system.
 
-The values are **bit for bit identical** to the ones the game awards. The library can do what
+The values are **bit for bit identical** to the ones of that branch. The library can do what
 [ParseCore for Python](https://github.com/O-Lib/parsecore) and
 [ParseCore-JS](https://github.com/O-Lib/parsecore-js) can do, but we designed it from scratch: a map is one type, and you
 get its stars with one call.
@@ -29,20 +35,20 @@ get its stars with one call.
 * Show pp while someone is playing, or draw a graph of how hard a map is.
 * Rate old and new scores. For scores from before lazer, ParseCore works out from the points how often the combo broke.
 * Read files with broken lines, and spot maps that are built to keep a server busy.
-* Most maps take about a millisecond. ParseCore is about 6,900 lines of code, with no dependencies and no `unsafe`.
+* Most maps take about a millisecond. ParseCore is about 7,100 lines of code, with no dependencies and no `unsafe`.
 
 ### Installation
 
-ParseCore needs Rust 1.88 or newer.
+ParseCore needs Rust 1.88 or newer. To use this branch:
+
+```bash
+cargo add --git https://github.com/O-Lib/parsecore-rust --branch pp-dev
+```
+
+The releases on crates.io have the stars and pp of today's game:
 
 ```bash
 cargo add parsecore
-```
-
-Until the first release is on crates.io, or if you want the newest version, install it from GitHub:
-
-```bash
-cargo add --git https://github.com/O-Lib/parsecore-rust
 ```
 
 ### Quick start
@@ -175,15 +181,19 @@ If strangers can send you maps, check `map.is_extreme()` before you rate one.
 
 ### Accuracy
 
-We compared every value with the game itself, osu! 2026.1204.0, without any rounding:
+We built osu!'s `pp-dev` branch and compared our stars and pp with it, without any rounding. Everything else hasn't
+changed since osu! 2026.1204.0, so we compared it with that version:
 
 | | Compared | Different |
 |---|---|---|
-| stars, their parts, pp and its parts: 254 real maps and many random ones, with all kinds of mods | 141,291 values | 0 |
-| stars and pp partway through a map, and the strain of every note: made-up maps with all kinds of mods | over 14 million values | 0 |
+| stars, their parts, pp and its parts: 19 real maps and thousands of random ones, with all kinds of mods | 2.6 million values | 0 |
+| stars and pp partway through a map, and the strain of every note: made-up maps with all kinds of mods | over 30 million values | 0, except for the second object |
 | scores from before lazer: points, bonus and multipliers | 2,564 maps with mods | 0 |
 | notes in every mode, and hit windows | 1,962 maps with mods | 0 |
 | maps that were read, written and read again | 254 real maps | 0 |
+
+On most mania maps and a few osu! maps, osu! shows 0 stars after the second object, because its live pp still remembers
+the empty strain from the first one. ParseCore shows the stars that osu! gives a map with just those two objects.
 
 We also broke another 238,143 maps on purpose, and none of them made ParseCore panic or hang. `cargo test` checks a
 smaller part of all this. It uses made-up maps, because the real ones belong to their mappers.

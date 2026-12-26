@@ -174,7 +174,7 @@ pub(crate) fn smooth_bell(x: f64) -> f64 {
 
 /// A bell curve that is `height` high at `mean`.
 pub(crate) fn bell(x: f64, mean: f64, width: f64, height: f64) -> f64 {
-    height * (std::f64::consts::E * -(pow(x - mean, 2.0) / pow(width, 2.0))).exp()
+    height * (-0.5 * ((x - mean) * (x - mean) / (width * width))).exp()
 }
 
 /// An S-curve from 0 to `most` that is halfway up at `middle`.

@@ -68,6 +68,10 @@ pub struct Drag {
     /// How far the cursor moves then.
     pub lazy_length: f64,
     pub(super) lazy_time: f64,
+    /// How fast the ball is, in pixels per millisecond.
+    pub(super) pace: f64,
+    /// How long the path is.
+    pub(super) path_length: f64,
 }
 
 /// One note as it is played, with mods and stacks.
@@ -212,7 +216,8 @@ fn place(map: &Beatmap, settings: Settings, flip: (bool, bool), strict: bool) ->
                 let ticks = ride.ticks.len() as u32 * spans;
                 room = ride.ticks;
                 let tail = ends[spans as usize % 2];
-                (end, Shape::Slider(Drag { repeats: slider.repeats, ticks, tail, lazy_time, ..Drag::default() }))
+                let path_length = line.length();
+                (end, Shape::Slider(Drag { repeats: slider.repeats, ticks, tail, lazy_time, pace, path_length, ..Drag::default() }))
             }
         };
         Note { time, end, at, shape, preempt: 0.0 }

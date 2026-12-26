@@ -196,22 +196,23 @@ impl Play<'_> {
     /// What tapping is worth.
     fn speed(&self, breaks: f64, deviation: Option<f64>) -> f64 {
         let (Some(deviation), false) = (deviation, self.has(Mod::Relax)) else { return 0.0 };
-        let base = harmonic_pp(self.map.speed);
-        let mut value = base;
+        // Nobody who really taps this fast is that far off.
+        let mut difficulty = self.map.speed;
+        let off = 22.0 / deviation;
+        let most = 2.9 + 1.45 * (off * off * off * off * off);
+        if difficulty > most {
+            let lowered = 0.45 * (((difficulty - most) / 0.45 + 1.0).ln() + most / 0.45);
+            difficulty *= blend(lowered, difficulty, 1.0 - progress(deviation, 22.0, 27.0)) / difficulty;
+        }
+        let mut value = harmonic_pp(difficulty);
         if self.misses > 0.0 {
             value *= miss_penalty((self.misses + breaks).min(self.imperfect + self.tick_miss), self.map.hard_speed_notes);
         }
         if self.has(Mod::Blinds) {
             value *= 1.12;
         }
-        // Nobody who really taps this fast is that far off.
-        let most = 100.0 + 220.0 * pow(22.0 / deviation, 6.5);
-        if base > most {
-            let lowered = 50.0 * (((base - most) / 50.0 + 1.0).ln() + most / 50.0);
-            value *= blend(lowered, base, 1.0 - progress(deviation, 22.0, 27.0)) / base;
-        }
-        let window = 20.0 * pow(4.0 / self.map.speed, 0.35);
-        let accuracy = erf(window / deviation);
+        let window = ROOT_2 * 20.0 * pow(4.0 / difficulty, 0.35);
+        let accuracy = erf(window / (deviation * ROOT_2));
         value * (accuracy * accuracy)
     }
 

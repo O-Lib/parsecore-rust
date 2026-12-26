@@ -158,8 +158,10 @@ impl Stretches {
     pub const LONGEST: f64 = 400.0;
     /// A peak counts this much of the one before, if both last for the longest time.
     pub const DECAY: f64 = 0.9;
+    /// How fast that is, the natural logarithm of 1 / 0.9.
+    pub const SPEED: f64 = 0.10536051565782635;
     /// Peaks beyond this count for nothing.
-    const KEPT: f64 = 11.0 / (1.0 - Self::DECAY) * Self::LONGEST;
+    const KEPT: f64 = 11.0 / Self::SPEED * Self::LONGEST;
 
     /// No sections yet.
     pub fn new() -> Self {
@@ -195,8 +197,8 @@ impl Stretches {
         self.last_place = place;
     }
 
-    /// Closes all sections that end before `time`. `now` is the strain of the last note, and `left_after` tells how much of
-    /// it is left after some milliseconds.
+    /// Closes all sections that end before `time`. `now` is the strain of the last note, and `left_after` tells what is
+    /// left of it after some milliseconds.
     pub fn go_to(&mut self, time: f64, now: f64, last_time: f64, mut left_after: impl FnMut(f64) -> f64) {
         while time > self.end {
             self.save(self.end - self.begin);
@@ -205,8 +207,8 @@ impl Stretches {
             (self.peak, self.end) = match self.waiting.pop_front() {
                 // What is left can't be more than what there was.
                 Some((strain, start)) if strain >= now && passed >= 0.0 => (strain, start + Self::LONGEST),
-                Some((strain, start)) => ((now * left_after(passed)).max(strain), start + Self::LONGEST),
-                None => (now * left_after(passed), self.begin + Self::LONGEST),
+                Some((strain, start)) => (left_after(passed).max(strain), start + Self::LONGEST),
+                None => (left_after(passed), self.begin + Self::LONGEST),
             };
         }
     }
@@ -239,15 +241,28 @@ impl Stretches {
     }
 }
 
-/// Weights that fall like 1/n^0.9. Every harmonic sum of a map uses the same powers.
+/// Adds up peaks, sorted from the highest to the lowest. The longer a peak lasts, the more it counts.
+pub(crate) fn weigh_long(peaks: &[Peak]) -> f64 {
+    let (mut total, mut time) = (0.0, 0.0);
+    let mut start = 1.0;
+    for peak in peaks.iter().filter(|peak| peak.value > 0.0) {
+        time += peak.length / Stretches::LONGEST;
+        let end = pow(Stretches::DECAY, time);
+        total += peak.value * (start - end);
+        start = end;
+    }
+    total / Stretches::SPEED
+}
+
+/// Weights that fall like 1/n^`fall`. Every harmonic sum of a map uses the same powers.
 pub(crate) struct Harmonic {
     powers: Vec<f64>,
 }
 
 impl Harmonic {
-    /// Weights for up to `count` values.
-    pub fn new(count: usize) -> Self {
-        Self { powers: (0..count).map(|index| pow(index as f64, 0.9)).collect() }
+    /// Weights for up to `count` values. The larger `fall` is, the less the easy ones count.
+    pub fn new(count: usize, fall: f64) -> Self {
+        Self { powers: (0..count).map(|index| pow(index as f64, fall)).collect() }
     }
 
     /// The sum and the sum of its weights.

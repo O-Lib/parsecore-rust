@@ -159,14 +159,14 @@ impl Course {
             classic_combo_points: 0.0,
         };
         let rate = mods.rate_between(map.objects.first().map_or(0.0, |first| first.time), || map.end());
-        let steps = Steps::new(&field, rate, windows(settings.od)[0]);
+        let steps = Steps::new(&field, map, rate, settings.od);
         let skills = Skills {
             aim: aim::Aim::new(mods, &steps),
             speed: speed::Speed::new(mods, &steps),
             reading: reading::Reading::new(mods, &steps),
             flashlight: mods.has(Mod::Flashlight).then(|| reading::Flashlight::new(mods, &steps)),
         };
-        Self { base, field, harmonic: Harmonic::new(steps.count), steps, factor: old_stars(map, &map.settings), skills }
+        Self { base, field, harmonic: Harmonic::new(steps.count, 0.9), steps, factor: old_stars(map, &map.settings), skills }
     }
 
     /// Rates a step.
@@ -251,11 +251,11 @@ impl gradual::Course for Course {
     }
 
     fn step_time(&self, step: usize) -> f64 {
-        self.field.notes[step + 1].time
+        self.field.notes[self.steps.note(step)].time
     }
 
     fn step_end(&self, step: usize) -> f64 {
-        self.field.notes[step + 1].end
+        self.field.notes[self.steps.note(step)].end
     }
 
     fn add(&mut self, step: usize) {
@@ -316,6 +316,11 @@ fn together(reading: f64, flashlight: f64) -> f64 {
     } else {
         norm(1.1, &[reading, flashlight * within(flashlight / reading, 0.25, 1.0)])
     }
+}
+
+/// How many full spins a spinner takes, if it lasts this many milliseconds.
+fn needed_spins(length: f64, od: f32) -> i32 {
+    (between(f64::from(od), (90.0, 150.0, 225.0)) / 60.0 * (length / 1000.0) + 0.0001) as i32
 }
 
 /// Half spins of a spinner: how many are possible, and how many are needed before there is a bonus.

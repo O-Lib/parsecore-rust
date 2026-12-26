@@ -25,11 +25,14 @@
 use std::f64::consts::PI;
 
 use super::{
+    needed_spins,
     notes::{Field, Note, RADIUS, Shape},
     speed::change,
+    windows,
 };
 use crate::{
-    math::{Point, blend, cube, pow, progress, smooth, smoother},
+    map::{Beatmap, Kind},
+    math::{Point, blend, cube, pow, progress, smooth, smoother, within},
     skill::Known,
 };
 
@@ -66,7 +69,12 @@ pub(super) struct Step {
     pub lazy_length: f64,
     /// How fast the slider itself moves.
     pub drag_speed: f64,
-    pub drag_time: f64,
+    /// How fast the slider ball moves, at the speed of the music.
+    pub pace: f64,
+    /// How long the path of the slider is.
+    pub path_length: f64,
+    /// How fast a spinner has to be spun. Long spinners are easier.
+    pub spin: f64,
     /// NaN if there is none.
     pub angle: f64,
     /// The direction, folded into a quarter of a circle.
@@ -78,7 +86,7 @@ pub(super) struct Step {
     pub acute_cubed: f64,
     pub wide: f64,
     pub wide_cubed: f64,
-    /// `gap` to the power of 1.45.
+    /// `gap` to the power of 1.2.
     pub slow_gap: f64,
     /// How much spacing is in the way of reading the note.
     pub spread: f64,
@@ -86,8 +94,10 @@ pub(super) struct Step {
     pub unstacked: f64,
     /// Falls from 1 to 0 for breaks between 200 and 2000 milliseconds.
     pub closeness: f64,
-    /// How easily this note and the next one can be hit with a double tap, from 0 to 1.
+    /// How easily this note and the one before can be hit with a double tap, from 0 to 1.
     pub double_tap: f64,
+    /// How little the last three notes lie on top of each other.
+    pub apart: f64,
     /// How hard it is to change to the rhythm of this note from the one before.
     pub change: f64,
     /// How much the angles alternate from here on, pi if they don't.
@@ -124,6 +134,10 @@ pub(super) struct Steps {
     before: Option<Before>,
     before_that: Option<Before>,
     slow_gaps: Known,
+    /// The places of the notes that count. Some spinners are too short for that.
+    rated: Vec<u32>,
+    /// How fast the spinners have to be spun that don't have a step yet, the next one last.
+    spins: Vec<f64>,
 }
 
 /// How the cursor left the slider before.
@@ -141,17 +155,33 @@ impl Steps {
     /// So many steps are forgotten at once.
     const HEAP: usize = 16;
 
-    /// Gets ready for the first note. `great` is the hit window of a 300 without mods that change the speed.
-    pub fn new(field: &Field, rate: f64, great: f64) -> Self {
-        let great = 2.0 * great / rate;
+    /// Gets ready for the first note. `od` is the setting with mods.
+    pub fn new(field: &Field, map: &Beatmap, rate: f64, od: f32) -> Self {
+        let great = 2.0 * windows(od)[0] / rate;
         let radius = field.radius;
+        let (mut rated, mut spins) = (Vec::with_capacity(field.notes.len()), Vec::new());
+        for (place, object) in map.objects.iter().enumerate() {
+            if let Kind::Spinner(length) | Kind::Hold(length) = &object.kind {
+                let needed = needed_spins(*length, od);
+                // Nobody has to do anything for a spinner this short.
+                if needed <= 0 {
+                    continue;
+                }
+                if !rated.is_empty() {
+                    let seconds = length / 1000.0;
+                    spins.push(f64::from(needed) / seconds / seconds);
+                }
+            }
+            rated.push(place as u32);
+        }
+        spins.reverse();
         Self {
             near: Vec::new(),
             gone: 0,
-            count: field.notes.len().saturating_sub(1),
+            count: rated.len().saturating_sub(1),
             rate,
             radius,
-            small: (1.0 + (30.0 - radius) / 70.0).max(1.0),
+            small: ((30.0 - radius) / 70.0).max(0.0),
             great,
             od: (79.5 - great / 2.0) / 6.0,
             scale: (RADIUS / f64::from(radius as f32)) as f32,
@@ -159,7 +189,14 @@ impl Steps {
             before: None,
             before_that: None,
             slow_gaps: Known::new(),
+            rated,
+            spins,
         }
+    }
+
+    /// The place of the note that this step leads to.
+    pub fn note(&self, step: usize) -> usize {
+        self.rated[step + 1] as usize
     }
 
     /// Brings everything into reach that matters for this step, and says where in [`Self::near`] it is. Steps have to be
@@ -192,12 +229,18 @@ impl Steps {
     /// Makes the next step, and finishes those before it that were waiting for it.
     fn make(&mut self, notes: &[Note]) {
         let i = self.gone + self.near.len();
-        let (last, note) = (&notes[i], &notes[i + 1]);
-        let older = i.checked_sub(1).map(|older| &notes[older]);
+        let (last, note) = (&notes[self.rated[i] as usize], &notes[self.note(i)]);
         let previous = self.near.last();
-        self.near.push(Step::new(note, last, older, self.before.as_ref(), self.before_that.as_ref(), previous, self.scale, self.rate));
+        let mut step = Step::new(note, last, self.before.as_ref(), self.before_that.as_ref(), previous, self.scale, self.rate);
+        if step.spinner {
+            step.spin = self.spins.pop().unwrap_or(0.0);
+        }
+        if let [.., older, last] = &self.near[..] {
+            step.apart = self.apart(&step, last, older);
+        }
+        self.near.push(step);
         if let [.., last, step] = &mut self.near[..] {
-            last.double_tap = double_tap(last, step, self.great);
+            step.double_tap = double_tap(step, last, self.great);
             step.change = change(step, last, self.great * 0.3);
             if !step.angle.is_nan() && !last.angle.is_nan() {
                 let turned = ((step.angle - last.angle).abs() / 2.0).sin() * 180.0 / (step.gap * 0.1);
@@ -215,6 +258,16 @@ impl Steps {
         let (lazy_end, time_on_slider) =
             if let Shape::Slider(drag) = &note.shape { (drag.lazy_end, drag.lazy_time) } else { (note.at, 0.0) };
         self.before_that = self.before.replace(Before { lazy_end, time_on_slider, length });
+    }
+
+    /// How little three notes in a row lie on top of each other.
+    fn apart(&self, now: &Step, last: &Step, older: &Step) -> f64 {
+        let covers = |a: &Step, b: &Step| {
+            let apart = (f64::from((a.at - b.at).length()) - self.radius).max(0.0) / self.radius;
+            within(1.0 - apart * apart, 0.0, 1.0)
+        };
+        let covered = (covers(now, last) + covers(now, older) + covers(last, older)) / 3.0;
+        1.0 - covered * covered
     }
 }
 
@@ -237,7 +290,7 @@ impl Step {
 
     /// Works out once what more than one skill asks for.
     fn prepare(&mut self, slow_gaps: &mut Known) {
-        self.slow_gap = slow_gaps.get(self.gap, || pow(self.gap, 1.45));
+        self.slow_gap = slow_gaps.get(self.gap, || pow(self.gap, 1.2));
         self.spread = smoother(self.lazy_jump, 15.0, DIAMETER * 1.5);
         self.unstacked = smoother(self.lazy_jump, 0.0, RADIUS);
         self.closeness = 1.0 - progress(self.gap, 200.0, 2000.0);
@@ -250,11 +303,9 @@ impl Step {
     }
 
     /// The way from `last` to `note`, with what is known about the notes before.
-    #[allow(clippy::too_many_arguments)]
     fn new(
         note: &Note,
         last: &Note,
-        older: Option<&Note>,
         before: Option<&Before>,
         before_that: Option<&Before>,
         previous: Option<&Self>,
@@ -281,7 +332,9 @@ impl Step {
             lazy_jump: 0.0,
             lazy_length: 0.0,
             drag_speed: 0.0,
-            drag_time: 0.0,
+            pace: 0.0,
+            path_length: 0.0,
+            spin: 0.0,
             angle: NONE,
             direction: NONE,
             preempt: note.preempt,
@@ -294,6 +347,7 @@ impl Step {
             unstacked: 0.0,
             closeness: 0.0,
             double_tap: 0.0,
+            apart: 0.0,
             change: 0.0,
             alternates: PI,
             swing: 1.0,
@@ -305,12 +359,10 @@ impl Step {
             step.slider = true;
             step.repeats = drag.repeats;
             step.lazy_length = drag.lazy_length;
-            step.drag_time = (drag.lazy_time / rate).max(SHORTEST);
+            step.pace = drag.pace * rate;
+            step.path_length = drag.path_length;
             let travel = drag.lazy_length * pow(f64::from(drag.repeats), 0.3).max(1.0);
-            step.drag_speed = travel / step.drag_time;
-        }
-        if step.spinner || matches!(last.shape, Shape::Spinner) {
-            return step;
+            step.drag_speed = travel / (drag.lazy_time / rate).max(SHORTEST);
         }
 
         let cursor = before.map_or(last.at, |before| before.lazy_end);
@@ -319,10 +371,7 @@ impl Step {
         if let (Shape::Slider(_), Some(before)) = (&last.shape, before) {
             step.gap_from_lazy_end = (gap - (before.time_on_slider / rate).max(SHORTEST)).max(SHORTEST);
         }
-        let (Some(older), Some(before), Some(before_that)) = (older, before, before_that) else { return step };
-        if matches!(older.shape, Shape::Spinner) {
-            return step;
-        }
+        let (Some(before), Some(before_that)) = (before, before_that) else { return step };
         // On a slider there are two ways to look at the angle: at its head, and where the player lets go.
         let mut turn_at = before.lazy_end;
         step.angle = match &last.shape {
@@ -338,15 +387,15 @@ impl Step {
     }
 }
 
-/// How easily two notes can be hit with a double tap, from 0 to 1.
-pub(super) fn double_tap(step: &Step, next: &Step, great: f64) -> f64 {
-    let (now, then) = (step.delta.max(1.0), next.delta.max(1.0));
+/// How easily a note and the one before can be hit with a double tap, from 0 to 1.
+pub(super) fn double_tap(step: &Step, last: &Step, great: f64) -> f64 {
+    let (now, then) = (step.delta.max(1.0), last.delta.max(1.0));
     let ratio = now / now.max((then - now).abs());
     let great = if step.spinner { 0.0 } else { great };
     let window = (now / great).min(1.0);
     let window = window * window * window * window * window;
     let near = progress(step.lazy_jump, DIAMETER, RADIUS);
-    let easy = near * near * (1.0 - window);
+    let easy = near * (1.0 - window);
     if ratio == 1.0 || easy == 0.0 { 0.0 } else { 1.0 - pow(ratio, easy) }
 }
 
