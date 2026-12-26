@@ -13,6 +13,18 @@
 
 </div>
 
+<p align="center">
+  <picture align="center">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/O-Lib/parsecore-rust/master/assets/speed-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/O-Lib/parsecore-rust/master/assets/speed-light.svg">
+    <img alt="Bar chart: ParseCore-Rust takes 1.2 ms, osu! 6.1 ms, ParseCore-JS 13.7 ms and ParseCore for Python 468 ms." src="https://raw.githubusercontent.com/O-Lib/parsecore-rust/master/assets/speed-light.svg">
+  </picture>
+</p>
+
+<p align="center">
+  <i>Reading an osu! map with 1,000 objects and calculating its stars and pp.</i>
+</p>
+
 ### Overview
 
 ParseCore-Rust reads and writes `.osu` beatmaps and calculates star ratings and performance points for all four game
@@ -195,6 +207,19 @@ The values don't depend on how you build the library. Compilers like to swap `0.
 differently, so ParseCore stops them from doing that.
 
 ### Speed
+
+This is how long osu! and our three libraries take for a map with 1,000 objects, from opening the file to the pp of a
+perfect score:
+
+| | Rust | osu! (C#) | JS | Python |
+|---|---|---|---|---|
+| osu! | 1.2 ms | 6.1 ms | 13.7 ms | 468 ms |
+| taiko | 0.6 ms | 4.4 ms | 8.2 ms | 202 ms |
+| catch | 0.5 ms | 5.6 ms | 11.1 ms | 362 ms |
+| mania | 0.3 ms | 1.7 ms | 3.7 ms | 77 ms |
+
+We used one made-up map per mode, and all four gave the same stars and pp. The times are medians after a warm-up, all on the
+same PC with osu! 2026.1204.0 on .NET 10, Node.js 24.22 and Python 3.13.
 
 These are averages over 162 to 240 real maps, compared with our first Rust version. The times include reading the file:
 
