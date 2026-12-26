@@ -24,7 +24,7 @@
 
 mod made_up;
 
-use parsecore::{Beatmap, Curve, Kind, Mode, Node, Path, Point};
+use parsecore::{Bank, Beatmap, Break, Curve, Kind, Mode, Node, Path, Point};
 
 fn with_objects(objects: &str) -> Beatmap {
     let text = format!("osu file format v14\n\n[TimingPoints]\n0,300,4,2,0,60,1,0\n\n[HitObjects]\n{objects}");
@@ -44,6 +44,61 @@ fn reads_what_is_in_the_file() {
 }
 
 #[test]
+fn reads_what_only_some_files_have() {
+    let map = Beatmap::from_text(
+        "osu file format v14\n\n[General]\n// A remark.\nSampleSet: Soft\nSampleVolume: 70\nSpecialStyle: 1\nEpilepsyWarning: 1\n\
+         SamplesMatchPlaybackRate: 1\nCountdown: 2\nCountdownOffset: 3 // Another one.\nNobodyKnows: 1\n\n\
+         [Editor]\nBookmarks: 100,2000,oops,30000\nNobodyKnows: 1\n\n\
+         [Metadata]\nTitle:Made // up\nTitleUnicode:\u{4f5c}\u{308a}\u{7269}\nArtist:Nobody\nArtistUnicode:\u{8ab0}\u{3082}\n\
+         Source:A test\nTags:made up\nBeatmapID:4\nBeatmapSetID:44\nNobodyKnows:1\n\n\
+         [Difficulty]\nNobodyKnows:1\n\n[Colours]\nSliderBorder : 1,2,3\nSliderBorder : 4,5,6\n\n[Mania]\nNobodyKnows:1",
+    );
+    let extras = &map.extras;
+    assert_eq!((extras.default_bank, extras.default_volume, extras.countdown, extras.countdown_offset), (Bank::Soft, 70, 2, 3));
+    assert!(extras.special_style && extras.epilepsy_warning && extras.samples_match_rate);
+    assert_eq!(extras.bookmarks, [100, 2000, 30000]);
+    let about = &map.metadata;
+    assert_eq!((about.title.as_str(), about.title_unicode.as_str()), ("Made // up", "\u{4f5c}\u{308a}\u{7269}"));
+    assert_eq!((about.artist.as_str(), about.artist_unicode.as_str()), ("Nobody", "\u{8ab0}\u{3082}"));
+    assert_eq!((about.source.as_str(), about.tags.as_str(), about.map_id, about.set_id), ("A test", "made up", 4, 44));
+    assert_eq!(map.named_colours, [("SliderBorder".to_string(), [4, 5, 6])]);
+    assert_eq!(Beatmap::from_text(&map.to_text()), map);
+
+    let bank = |name: &str| Beatmap::from_text(&format!("[General]\nSampleSet: {name}")).extras.default_bank;
+    assert_eq!(["None", "Normal", "Soft", "Drum", "Loud"].map(bank), [Bank::Auto, Bank::Normal, Bank::Soft, Bank::Drum, Bank::Normal]);
+}
+
+#[test]
+fn maps_can_be_read_from_a_file() {
+    let text = made_up::map(0, 30);
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("made up.osu");
+    std::fs::write(&path, &text).unwrap();
+    let map = Beatmap::from_path(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(map, Beatmap::from_text(&text));
+    assert!(Beatmap::from_path(&path).is_err());
+}
+
+#[test]
+fn a_map_tells_about_itself() {
+    let mut map = with_objects("0,0,0,1,0\n0,0,1000,2,0,L|100:0,1,100\n256,192,3000,12,0,4000\n0,0,9000,1,0");
+    assert_eq!(map.counts(), [2, 1, 1]);
+    assert_eq!(map.to_string(), map.to_text());
+    assert_eq!(map.objects[0].sound_at(3), &map.objects[0].sound);
+    assert_eq!((map.main_beat(), map.timing.bpm()), (300.0, (200.0, 200.0)));
+
+    // The main tempo is the one that is heard the longest, not the one with the most lines.
+    let tempos = "osu file format v14\n\n[TimingPoints]\n0,500,4,2,0,60,1,0\n1000,300,4,2,0,60,1,0\n8000,500,4,2,0,60,1,0\n\
+                  9000,250,4,2,0,60,1,0\n\n[HitObjects]\n0,0,0,1,0\n0,0,8500,1,0";
+    map = Beatmap::from_text(tempos);
+    assert_eq!((map.main_beat(), map.timing.bpm()), (300.0, (120.0, 240.0)));
+    map = Beatmap::default();
+    assert_eq!((map.main_beat(), map.timing.bpm()), (0.0, (60.0, 60.0)));
+
+    assert!(Break { start: 0.0, end: 650.0 }.counts() && !Break { start: 0.0, end: 649.0 }.counts());
+}
+
+#[test]
 fn writes_what_it_read() {
     for mode in 0..4 {
         let map: Beatmap = made_up::map(mode, 300).parse().unwrap();
@@ -51,6 +106,14 @@ fn writes_what_it_read() {
         let again = Beatmap::from_text(&text);
         assert_eq!(map, again);
         assert_eq!(text, again.to_text());
+    }
+    // A tail with its own sound file, and a slider that starts with the same point three times.
+    let own = with_objects("9,9,100,2,0,L|99:9,1,90,0|2,0:0|1:2:5:70:own.wav,0:0:0:0:\n9,9,900,2,0,B|9:9|9:9|50:50|99:9,1,90");
+    assert_eq!((own.objects.len(), own.objects[0].sound_at(1).file.as_deref()), (2, Some("own.wav")));
+    assert_eq!(own, Beatmap::from_text(&own.to_text()));
+    for number in 0..made_up::OTHERS {
+        let map: Beatmap = made_up::other(number).parse().unwrap();
+        assert_eq!(map, Beatmap::from_text(&map.to_text()));
     }
 }
 
@@ -142,8 +205,10 @@ fn paths_are_as_long_as_the_map_asks_for() {
     assert_eq!(end(Some(50.0)), (50.0, 30.0, 20.0));
     assert_eq!(end(Some(100.0)), (100.0, 30.0, 70.0));
     assert_eq!(end(Some(-5.0)), (0.0, 0.0, 0.0));
+    assert_eq!(end(Some(0.0)), (0.0, 0.0, 0.0));
     // It can't be made longer if its last two points are the same.
     let twice = Path::new([nodes, [nodes[2]; 3]].concat(), Some(100.0));
     assert_eq!((twice.length(), twice.end()), (70.0, nodes[2].at));
     assert_eq!(Path::default().end(), Point::default());
+    assert_eq!(-Point { x: 3.0, y: -4.0 }, Point { x: -3.0, y: 4.0 });
 }

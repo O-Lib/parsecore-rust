@@ -147,6 +147,12 @@ pub(super) fn read(text: &str) -> Beatmap {
         .trim_end();
         if let Some(name) = line.strip_prefix('[').and_then(|line| line.strip_suffix(']')) {
             section = Section::named(name);
+            if matches!(section, Section::HitObjects) && reader.map.objects.capacity() == 0 {
+                // Nearly every line from here on is an object, and none is shorter than ten letters.
+                let rest = &text.as_bytes()[line.as_ptr() as usize - text.as_ptr() as usize..];
+                let lines = rest.iter().filter(|byte| **byte == b'\n').count();
+                reader.map.objects.reserve_exact(lines.min(rest.len() / 10));
+            }
             continue;
         }
         let _ = reader.line(section, line);

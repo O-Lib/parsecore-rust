@@ -85,6 +85,97 @@ pub fn map(mode: u8, objects: u32) -> String {
     text
 }
 
+/// How many maps [`other`] can make.
+#[allow(dead_code)]
+pub const OTHERS: usize = 9;
+
+/// The text of a map that is less ordinary: old formats, stacks, objects at the same time, every curve and all kinds of rhythms.
+#[allow(dead_code)]
+pub fn other(number: usize) -> String {
+    /// The format, the mode, HP, CS, OD and AR, how many of twelve objects are sliders, and how far everything is apart.
+    const KINDS: [(u8, u8, [f64; 4], u64, f64); OTHERS] = [
+        (14, 0, [3.0, 3.0, 4.0, 7.0], 8, 1.0),
+        (5, 0, [5.0, 6.0, 2.0, 5.0], 3, 1.0),
+        (7, 0, [8.0, 4.0, 9.0, 10.0], 2, 0.5),
+        (14, 0, [1.0, 5.0, 6.0, 3.0], 5, 5.0),
+        (9, 0, [6.0, 4.2, 8.0, 9.0], 0, 1.0),
+        (14, 1, [5.0, 5.0, 6.0, 5.0], 2, 1.0),
+        (14, 2, [5.0, 3.6, 8.0, 8.0], 4, 1.0),
+        (14, 3, [7.0, 12.0, 3.0, 5.0], 0, 1.0),
+        (14, 3, [7.0, 4.0, 8.0, 5.0], 0, 1.0),
+    ];
+    let (format, mode, [hp, cs, od, ar], sliders, apart) = KINDS[number];
+    let mut seed = 4400 + number as u64;
+    let mut next = |most: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) % most
+    };
+    let mut text = format!(
+        "osu file format v{format}\n\n[General]\nStackLeniency: 1\nMode: {mode}\n\n\
+         [Difficulty]\nHPDrainRate:{hp}\nCircleSize:{cs}\nOverallDifficulty:{od}\nApproachRate:{ar}\n\
+         SliderMultiplier:1.4\nSliderTickRate:1\n\n\
+         [TimingPoints]\n0,300,4,2,1,60,1,0\n12000,-50,4,2,1,60,0,1\n24000,-200,4,3,1,60,0,0\n30000,NaN,4,2,1,60,0,0\n36000,-100,4,2,1,60,0,1\n\n[HitObjects]\n"
+    );
+    // Some songs start before the first second.
+    let (mut time, mut x, mut y) = (if number == 4 { -1500.0 } else { 300.0 }, 200, 200);
+    let mut parts = 2.0;
+    for i in 0..260 {
+        if i % 9 == 0 {
+            parts = [1.0, 2.0, 2.3, 3.0, 4.0, 6.0, 8.0][next(7) as usize];
+        }
+        // Every third object stays about where the last one was.
+        if next(3) > 0 {
+            (x, y) = (next(513) as i32, next(385) as i32);
+        }
+        let start = time as i32;
+        let sound = [0, 0, 2, 4, 8, 12][next(6) as usize];
+        let combo = if next(6) == 0 { 4 } else { 0 };
+        let kind = next(24);
+        let mut length = 0.0;
+        let _ = if mode == 3 {
+            let x = ((next(cs as u64) as f64 + 0.5) * 512.0 / cs) as i32;
+            let end = start + [40, 150, 600][next(3) as usize];
+            if kind < 8 {
+                writeln!(text, "{x},192,{start},128,{sound},{end}:0:0:0:0:")
+            } else {
+                writeln!(text, "{x},192,{start},1,{sound}")
+            }
+        } else if kind == 23 {
+            length = [0.0, 60.0, 700.0, 2500.0][next(4) as usize];
+            writeln!(text, "256,192,{start},12,{sound},{}", start + length as i32)
+        } else if kind < sliders * 2 {
+            let head = format!("{x},{y}");
+            let mut point = || format!("{}:{}", x + next(161) as i32 - 80, y + next(161) as i32 - 80);
+            let (a, b, c, d) = (point(), point(), point(), point());
+            let spans = [1, 1, 2, 3, 5][next(5) as usize];
+            let mut long = [2.0, 20.0, 45.0, 60.0, 85.0, 140.0, 250.0][next(7) as usize];
+            let path = match next(9) {
+                0 => format!("L|{a}"),
+                1 => format!("P|{a}|{b}"),
+                2 => format!("C|{a}|{b}|{c}"),
+                3 => format!("B|{a}|{b}|{b}|{c}|{d}"),
+                4 => format!("B2|{a}|{b}|{c}|{d}"),
+                5 => format!("P|{}:{}|{}:{}", x + 20, y + 10, x + 40, y + 20),
+                6 => format!("B{}", format!("|{a}|{b}|{c}|{d}").repeat(10)),
+                7 => {
+                    // The next object is exactly on its end.
+                    long = 60.0;
+                    (x, y) = (x + 60, y);
+                    format!("L|{x}:{y}")
+                }
+                _ => format!("B|{a}|{b}|{c}"),
+            };
+            // Now and then the next object doesn't wait for the end.
+            length = if next(4) == 0 { 0.0 } else { long / 140.0 * 300.0 * f64::from(spans) };
+            writeln!(text, "{head},{start},{},{sound},{path},{spans},{long}", 2 + combo)
+        } else {
+            writeln!(text, "{x},{y},{start},{},{sound}", 1 + combo)
+        };
+        time += length + if next(40) == 0 { 0.0 } else { 300.0 / parts * apart };
+    }
+    text
+}
+
 /// A play that isn't perfect, made from one that is.
 #[allow(dead_code)]
 pub fn played(perfect: &Score, mode: Mode) -> Score {
@@ -98,6 +189,23 @@ pub fn played(perfect: &Score, mode: Mode) -> Score {
         score.hits.small_tick_miss = 5;
     } else {
         score.hits.ok = 11;
+    }
+    score
+}
+
+/// A play where almost nothing went well.
+#[allow(dead_code)]
+pub fn played_badly(perfect: &Score, mode: Mode) -> Score {
+    let mut score = *perfect;
+    score.accuracy = 0.3125;
+    score.combo = perfect.combo / 9;
+    let best = if mode == Mode::Mania { &mut score.hits.perfect } else { &mut score.hits.great };
+    let all = std::mem::take(best);
+    score.hits.miss = all / 4;
+    if mode == Mode::Catch {
+        *best = all - all / 4;
+    } else {
+        score.hits.ok = all - all / 4;
     }
     score
 }

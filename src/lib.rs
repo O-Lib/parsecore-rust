@@ -24,6 +24,7 @@
 
 pub mod catch;
 mod classic;
+mod gradual;
 pub mod mania;
 mod map;
 mod math;
@@ -37,6 +38,7 @@ mod slider;
 pub mod taiko;
 
 pub use classic::ClassicScore;
+pub use gradual::{Gradual, Moment, Skill, Strains};
 pub use map::{
     Bank, Beat, Beatmap, Break, Effect, Extras, HitObject, Kind, Metadata, Mode, Settings, Slider, Sound, SoundSet, Speed, Timing,
 };

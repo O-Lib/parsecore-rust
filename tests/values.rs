@@ -24,7 +24,7 @@
 
 mod made_up;
 
-use parsecore::{Beatmap, Mode, Mods, Notes, osu::Shape, taiko::Drum};
+use parsecore::{Beatmap, Mod, Mode, Mods, Notes, Value, osu::Shape, taiko::Drum};
 
 /// Every system brings its own `pow` and `sin`. The values were taken on Windows; elsewhere the last digits may differ.
 fn same(ours: f64, theirs: f64) -> bool {
@@ -48,15 +48,35 @@ impl Line<'_> {
     }
 }
 
+/// Reads mods with settings, like `HD+DA:circle_size=2:approach_rate=11`.
+fn mods(text: &str, mode: Mode) -> Mods {
+    let mut mods = Mods::none();
+    for one in text.split('+').filter(|one| *one != "NM") {
+        let mut parts = one.split(':');
+        let one = Mod::find(parts.next().unwrap(), mode).unwrap();
+        mods.add(one);
+        for (name, value) in parts.map(|part| part.split_once('=').unwrap()) {
+            let value = value.parse::<bool>().map_or_else(|_| Value::Number(value.parse().unwrap()), Value::Switch);
+            mods.set(one, name, value).unwrap();
+        }
+    }
+    mods
+}
+
 /// Goes through a file and gives back how many lines there are.
 fn each_line(file: &str, check: impl Fn(&Line)) -> usize {
-    let maps = [0, 1, 2, 3].map(|mode| made_up::map(mode, 400).parse::<Beatmap>().unwrap());
+    let maps = [0, 1, 2, 3].map(|mode| made_up::map(mode, 400).parse().unwrap());
+    each_line_about(&maps, file, |text, mode| Mods::parse(text, mode).unwrap(), check)
+}
+
+/// The same with these maps, and with mods that are written in another way.
+fn each_line_about(maps: &[Beatmap], file: &str, mods: impl Fn(&str, Mode) -> Mods, check: impl Fn(&Line)) -> usize {
     let lines = file.lines().filter(|line| !line.starts_with('#'));
     lines
         .map(|text| {
             let values: Vec<&str> = text.split(' ').collect();
             let mode = Mode::from_number(values[1].parse().unwrap()).unwrap();
-            let mods = Mods::parse(values[2], mode).unwrap();
+            let mods = mods(values[2], mode);
             check(&Line { text, map: &maps[values[0].parse::<usize>().unwrap()], mode, mods, values: values[3..].to_vec() });
         })
         .count()
@@ -73,6 +93,21 @@ fn stars_and_pp() {
         line.check("pp of the worse play", 3, difficulty.pp(&made_up::played(&perfect, line.mode)));
     });
     assert_eq!(lines, 75);
+}
+
+#[test]
+fn less_ordinary_maps_and_mods() {
+    let maps: Vec<Beatmap> = (0..made_up::OTHERS).map(|number| made_up::other(number).parse().unwrap()).collect();
+    let lines = each_line_about(&maps, include_str!("values/others.txt"), mods, |line| {
+        let difficulty = line.map.difficulty(line.mode, &line.mods).unwrap();
+        let perfect = difficulty.perfect_score();
+        line.check("star rating", 0, difficulty.stars());
+        line.check("combo", 1, difficulty.max_combo().into());
+        line.check("pp", 2, difficulty.pp(&perfect));
+        line.check("pp of the worse play", 3, difficulty.pp(&made_up::played(&perfect, line.mode)));
+        line.check("pp of the bad play", 4, difficulty.pp(&made_up::played_badly(&perfect, line.mode)));
+    });
+    assert_eq!(lines, 205);
 }
 
 #[test]

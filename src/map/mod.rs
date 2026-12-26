@@ -353,6 +353,11 @@ impl Default for Beatmap {
 }
 
 impl Beatmap {
+    /// When the last object is over.
+    pub(crate) fn end(&self) -> f64 {
+        self.objects.iter().map(HitObject::end).fold(f64::MIN, f64::max)
+    }
+
     /// Reads an `.osu` file.
     pub fn from_path(path: impl AsRef<FilePath>) -> std::io::Result<Self> {
         Ok(Self::from_bytes(&std::fs::read(path)?))
@@ -377,7 +382,7 @@ impl Beatmap {
     pub fn main_beat(&self) -> f64 {
         let beats = &self.timing.beats;
         let Some(last_beat) = beats.last() else { return 0.0 };
-        let last = if self.objects.is_empty() { last_beat.time } else { self.objects.iter().map(HitObject::end).fold(f64::MIN, f64::max) };
+        let last = if self.objects.is_empty() { last_beat.time } else { self.end() };
         let mut all: Vec<(f64, f64)> = Vec::new();
         for (i, beat) in beats.iter().enumerate() {
             let start = if i == 0 { 0.0 } else { beat.time };

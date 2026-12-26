@@ -24,7 +24,7 @@
 
 mod made_up;
 
-use parsecore::{Beatmap, Difficulty, Error, Mod, Mode, Mods, Notes, Settings};
+use parsecore::{Beatmap, Difficulty, Error, Mod, ModKind, Mode, Mods, Notes, Settings};
 
 #[test]
 fn mods_are_read_in_every_way() {
@@ -90,6 +90,79 @@ fn only_approach_circles_can_be_hidden() {
     let approach = flashlight(&mods);
     mods.set(Mod::Hidden, "only_fade_approach_circles", false).unwrap();
     assert!(without < approach && approach < flashlight(&mods));
+}
+
+#[test]
+fn mods_have_a_name_and_a_kind() {
+    assert_eq!((Mod::HardRock.name(), Mod::HardRock.kind()), ("Hard Rock", ModKind::Harder));
+    assert_eq!((Mod::Relax.name(), Mod::Relax.kind()), ("Relax", ModKind::Automation));
+    let mods = Mods::parse("HDDT", Mode::Osu).unwrap();
+    assert_eq!((format!("{mods:?}"), Mods::none().to_string()), ("Mods(HDDT, 1.5x)".to_string(), "NM".to_string()));
+}
+
+#[test]
+fn some_mods_can_not_be_used_together() {
+    let clash = |letters: &str, mode| Mods::parse(letters, mode).unwrap().clash().is_some();
+    for both in ["EZHR", "SDPF", "HRMR", "HDTC", "BLFL", "ATTD", "SOAT", "SOAP", "TDAP", "RXAP", "MGRX", "ATMG", "DTHT", "NCWU"] {
+        assert!(clash(both, Mode::Osu), "{both}");
+    }
+    assert!(clash("4K7K", Mode::Mania));
+    for both in ["NM", "HDHR", "HDDTFL", "EZHT", "SOTD", "RXSD"] {
+        assert!(!clash(both, Mode::Osu), "{both}");
+    }
+    assert!(!Mod::Easy.clashes_with(Mod::Easy));
+}
+
+#[test]
+fn mods_multiply_a_score() {
+    let multiplier = |letters: &str, mode| Mods::parse(letters, mode).unwrap().multiplier();
+    for (letters, expected) in [
+        ("NM", 1.0),
+        ("EZ", 0.5),
+        ("HD", 1.06),
+        ("FL", 1.12),
+        ("CL", 0.96),
+        ("RX", 0.1),
+        ("SO", 0.9),
+        ("DT", 1.1),
+        ("HT", 0.3),
+        ("SD", 1.0),
+        ("NFHR", 0.53),
+    ] {
+        let found = multiplier(letters, Mode::Osu).unwrap();
+        assert!((found - expected).abs() < 1e-9, "{letters}: {found}");
+    }
+    assert_eq!((multiplier("4K", Mode::Mania), multiplier("WG", Mode::Osu)), (Some(1.0), None));
+}
+
+#[test]
+fn settings_stay_inside_of_what_is_allowed() {
+    let mut mods = Mods::none();
+    // The end of Wind Up is always faster than its start, and the other way round.
+    mods.set(Mod::WindUp, "initial_rate", 9.0).unwrap();
+    assert_eq!(mods.rate(), 1.99);
+    mods.set(Mod::WindUp, "final_rate", 1.2).unwrap();
+    assert!((mods.rate() - 1.19).abs() < 1e-9);
+    let mut mods = Mods::none();
+    mods.set(Mod::AdaptiveSpeed, "initial_rate", 0.1).unwrap();
+    assert_eq!(mods.rate(), 0.5);
+
+    let before = mods;
+    assert_eq!(mods.set(Mod::AdaptiveSpeed, "nobody_knows", 1.0), Ok(()));
+    assert_eq!(mods, before);
+    assert!(mods.set(Mod::Mirror, "reflection", 3.0).is_err());
+    assert!(mods.set(Mod::Classic, "no_slider_head_accuracy", 1.0).is_err());
+    assert!(mods.set(Mod::Adjust, "circle_size", f64::NAN).is_err());
+}
+
+#[test]
+fn errors_say_what_is_wrong() {
+    let says = |error: Error| error.to_string();
+    assert_eq!(says(Mods::parse("XY", Mode::Osu).unwrap_err()), "there is no mod XY in this mode");
+    assert_eq!(says(Mods::none().set(Mod::Mirror, "reflection", 3.0).unwrap_err()), "Mirror reflection can't have this value");
+    let map: Beatmap = made_up::map(1, 10).parse().unwrap();
+    assert_eq!(says(map.difficulty(Mode::Taiko, &Mods::none().with(Mod::Random)).unwrap_err()), "Random isn't supported");
+    assert_eq!(says(map.difficulty(Mode::Osu, &Mods::none()).unwrap_err()), "this map can only be played in its own mode");
 }
 
 #[test]

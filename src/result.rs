@@ -172,7 +172,7 @@ impl Performance {
 
 impl Beatmap {
     /// Whether the map can be played in this mode and with these mods.
-    fn check(&self, mode: Mode, mods: &Mods) -> Result<(), Error> {
+    pub(crate) fn check(&self, mode: Mode, mods: &Mods) -> Result<(), Error> {
         if self.mode != Mode::Osu && self.mode != mode {
             return Err(Error::WrongMode);
         }

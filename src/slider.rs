@@ -34,11 +34,11 @@ pub(crate) struct Ride {
 }
 
 impl Ride {
-    /// Places the ticks of a slider. They are the same for every span.
-    pub fn new(start: f64, span: f64, pace: f64, tick_distance: f64, length: f64, spans: u32) -> Self {
+    /// Places the ticks of a slider. They are the same for every span. `ticks` is room for them that was used before.
+    pub fn new(start: f64, span: f64, pace: f64, tick_distance: f64, length: f64, spans: u32, mut ticks: Vec<f64>) -> Self {
         let length = length.min(100_000.0);
         let step = tick_distance.max(0.0).min(length);
-        let mut ticks = Vec::new();
+        ticks.clear();
         if step != 0.0 {
             // No tick in the last ten milliseconds.
             let last = length - pace * 10.0;

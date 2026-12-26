@@ -26,6 +26,7 @@ mod notes;
 
 use crate::{
     classic::{ClassicScore, Tally, old_stars},
+    gradual::{self, Skill},
     map::{Beatmap, Mode, Settings},
     math::{between, blend, cube, pow, pow_whole},
     mods::{Mod, Mods},
@@ -37,6 +38,8 @@ use notes::{Sky, What, plate};
 
 /// Half a plate is this wide after everything was scaled to it.
 const HALF_PLATE: f32 = 41.0;
+/// How many steps in a row are looked at, the current one included.
+const MEMORY: usize = 11;
 
 /// How hard a map is in osu!catch.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -75,28 +78,85 @@ pub(crate) fn notes(map: &Beatmap, mods: &Mods) -> Vec<Catch> {
 
 /// Works out how hard a map is.
 pub(crate) fn difficulty(map: &Beatmap, mods: &Mods) -> Difficulty {
-    let settings = mods.apply(map.settings, Mode::Catch);
-    let sky = Sky::new(map, mods, settings.cs);
-    let count = |what| sky.all.iter().filter(|one| **one == what).count() as u32;
-    let (fruits, droplets) = (count(What::Fruit), count(What::Droplet));
-    let mut result = Difficulty {
-        mods: *mods,
-        settings,
-        convert: map.mode != Mode::Catch,
-        stars: 0.0,
-        max_combo: fruits + droplets,
-        fruits,
-        droplets,
-        tiny_droplets: count(What::TinyDroplet),
-        bananas: count(What::Banana),
-    };
-    if let Some(first) = map.objects.first() {
-        let last = map.objects.iter().map(crate::HitObject::end).fold(f64::MIN, f64::max);
-        let narrow = 1.0 - (settings.cs - 6.0).max(0.0) * 0.0625;
-        let strain = strain(&sky.catches, mods.rate_between(first.time, last), settings.cs, plate(settings.cs) * 0.5 * narrow);
-        result.stars = strain.sqrt() * 5.94;
+    let mut course = Course::new(map, mods);
+    for pair in course.sky.catches.windows(2) {
+        course.movement.add(&pair[0], &pair[1]);
     }
-    result
+    course.movement.finish(count(course.base, &course.sky.all))
+}
+
+/// Counts what falls.
+fn count(base: Difficulty, all: &[What]) -> Difficulty {
+    let count = |what| all.iter().filter(|one| **one == what).count() as u32;
+    let (fruits, droplets) = (count(What::Fruit), count(What::Droplet));
+    let (tiny_droplets, bananas) = (count(What::TinyDroplet), count(What::Banana));
+    Difficulty { max_combo: fruits + droplets, fruits, droplets, tiny_droplets, bananas, ..base }
+}
+
+/// A map while it is rated.
+pub(crate) struct Course {
+    /// What is known without looking at the notes.
+    base: Difficulty,
+    sky: Sky,
+    movement: Movement,
+}
+
+impl Course {
+    /// The map before its first step.
+    pub fn new(map: &Beatmap, mods: &Mods) -> Self {
+        let settings = mods.apply(map.settings, Mode::Catch);
+        let base = Difficulty {
+            mods: *mods,
+            settings,
+            convert: map.mode != Mode::Catch,
+            stars: 0.0,
+            max_combo: 0,
+            fruits: 0,
+            droplets: 0,
+            tiny_droplets: 0,
+            bananas: 0,
+        };
+        let sky = Sky::new(map, mods, settings.cs);
+        let first = map.objects.first().map_or(0.0, |first| first.time);
+        let narrow = 1.0 - (settings.cs - 6.0).max(0.0) * 0.0625;
+        let movement = Movement::new(&sky.catches, mods.rate_between(first, || map.end()), settings.cs, plate(settings.cs) * 0.5 * narrow);
+        Self { base, sky, movement }
+    }
+}
+
+impl gradual::Course for Course {
+    fn objects(&self) -> usize {
+        self.sky.objects.len()
+    }
+
+    fn object_end(&self, object: usize) -> f64 {
+        self.sky.objects[object].0
+    }
+
+    fn steps(&self) -> usize {
+        self.sky.catches.len().saturating_sub(1)
+    }
+
+    fn step_time(&self, step: usize) -> f64 {
+        self.sky.catches[step + 1].time
+    }
+
+    fn step_end(&self, step: usize) -> f64 {
+        self.step_time(step)
+    }
+
+    fn add(&mut self, step: usize) {
+        self.movement.add(&self.sky.catches[step], &self.sky.catches[step + 1]);
+    }
+
+    fn now(&self) -> Vec<(Skill, f64)> {
+        vec![(Skill::Movement, self.movement.now)]
+    }
+
+    fn difficulty(&self, objects: usize) -> crate::Difficulty {
+        let fallen = objects.checked_sub(1).map_or(0, |last| self.sky.objects[last].1);
+        crate::Difficulty::Catch(self.movement.clone().finish(count(self.base, &self.sky.all[..fallen])))
+    }
 }
 
 /// One way from a catch to the next.
@@ -110,9 +170,7 @@ struct Step {
     apart: f32,
     /// How late the player could have been for this one. Nothing if it took a hyper dash.
     spare: Option<f32>,
-    /// The run that this step belongs to.
-    run: usize,
-    /// Whether the run starts here, so the plate turned around.
+    /// Whether the plate turned around for it.
     turned: bool,
 }
 
@@ -129,6 +187,7 @@ impl Step {
 }
 
 /// Everything that is caught until the plate has to turn around.
+#[derive(Clone, Copy)]
 struct Run {
     side: i8,
     way: f32,
@@ -147,54 +206,87 @@ impl Run {
     }
 }
 
-/// How hard it is to move the plate from one catch to the next, all in all.
-fn strain(catches: &[Catch], rate: f64, cs: f32, half_plate: f32) -> f64 {
-    /// Peaks before this one count less, because the start of a map is easy to learn.
-    const WARM: f64 = 40.0;
-    let scale = HALF_PLATE / half_plate;
-    let edge = 2.9 + 0.1 * pow(f64::from(cs), 0.8);
-    let mut fade = Fade::new(0.05);
-    let mut sections = Sections::new(750.0);
-    let mut steps: Vec<Step> = Vec::with_capacity(catches.len());
-    let mut runs: Vec<Run> = Vec::new();
-    let (mut now, mut last_time) = (0.0, 0.0);
-    let mut player = catches.first().map_or(0.0, |first| first.x * scale);
-    for pair in catches.windows(2) {
-        let (from, to) = (&pair[0], &pair[1]);
-        let delta = (to.time - from.time) / rate;
-        let goal = to.x * scale;
+/// How hard it is to move the plate from one catch to the next.
+#[derive(Clone)]
+struct Movement {
+    rate: f64,
+    scale: f32,
+    /// How much a catch at the last moment is worth.
+    edge: f64,
+    fade: Fade,
+    sections: Sections,
+    /// The last steps. Only [`MEMORY`] of them matter, the others are thrown away now and then.
+    steps: Vec<Step>,
+    /// The last runs, the current one included. They are thrown away like the steps.
+    runs: Vec<Run>,
+    now: f64,
+    last_time: f64,
+    player: f32,
+}
+
+impl Movement {
+    /// The player waits under the first catch.
+    fn new(catches: &[Catch], rate: f64, cs: f32, half_plate: f32) -> Self {
+        let scale = HALF_PLATE / half_plate;
+        Self {
+            rate,
+            scale,
+            edge: 2.9 + 0.1 * pow(f64::from(cs), 0.8),
+            fade: Fade::new(0.05),
+            sections: Sections::new(750.0),
+            steps: Vec::with_capacity(4 * MEMORY),
+            runs: Vec::with_capacity(4 * MEMORY),
+            now: 0.0,
+            last_time: 0.0,
+            player: catches.first().map_or(0.0, |first| first.x * scale),
+        }
+    }
+
+    /// Moves to the next catch.
+    fn add(&mut self, from: &Catch, to: &Catch) {
+        let delta = (to.time - from.time) / self.rate;
+        let goal = to.x * self.scale;
         let reach = HALF_PLATE - 16.0;
-        let moved = player.max(goal - reach).min(goal + reach);
-        let (way, apart) = (moved - player, goal - from.x * scale);
-        let mut step = Step { time: delta.max(40.0), way, apart, spare: from.spare, run: 0, turned: false };
-        match runs.last_mut() {
+        let moved = self.player.max(goal - reach).min(goal + reach);
+        if self.steps.len() == 4 * MEMORY {
+            self.steps.drain(..=3 * MEMORY);
+        }
+        let (way, apart) = (moved - self.player, goal - from.x * self.scale);
+        let mut step = Step { time: delta.max(40.0), way, apart, spare: from.spare, turned: false };
+        match self.runs.last_mut() {
             Some(run) if step.side() == 0 || step.side() == run.side => {
                 run.way += way;
                 run.time += delta;
             }
             _ => {
-                runs.push(Run { side: step.side(), way, time: delta });
+                if self.runs.len() == 4 * MEMORY {
+                    self.runs.drain(..=3 * MEMORY);
+                }
+                self.runs.push(Run { side: step.side(), way, time: delta });
                 step.turned = true;
             }
         }
-        step.run = runs.len() - 1;
-        steps.push(step);
-        player = if from.spare.is_none() { goal } else { moved };
+        self.steps.push(step);
+        self.player = if from.spare.is_none() { goal } else { moved };
 
-        let time = to.time / rate;
-        sections.go_to(time, |start| now * fade.after(start - last_time));
-        last_time = time;
-        now = now * fade.after(delta) + effort(&steps, &runs, edge, rate);
-        sections.add(now);
+        let time = to.time / self.rate;
+        self.sections.go_to(time, |start| self.now * self.fade.after(start - self.last_time));
+        self.last_time = time;
+        let steps = &self.steps[self.steps.len().saturating_sub(MEMORY)..];
+        self.now = self.now * self.fade.after(delta) + effort(steps, &self.runs, self.edge, self.rate);
+        self.sections.add(self.now);
     }
-    if steps.is_empty() {
-        return 0.0;
+
+    /// Adds everything up.
+    fn finish(self, base: Difficulty) -> Difficulty {
+        /// Peaks before this one count less, because the start of a map is easy to learn.
+        const WARM: f64 = 40.0;
+        let mut peaks = self.sections.finish();
+        for (i, peak) in peaks.iter_mut().enumerate().take(WARM as usize) {
+            *peak *= blend(0.5, 1.0, pow(i as f64 / WARM, 0.5));
+        }
+        Difficulty { stars: Harmonic::new(peaks.len(), 0.7).sum(peaks, 15.0).0.sqrt() * 5.94, ..base }
     }
-    let mut peaks = sections.finish();
-    for (i, peak) in peaks.iter_mut().enumerate().take(WARM as usize) {
-        *peak *= blend(0.5, 1.0, pow(i as f64 / WARM, 0.5));
-    }
-    Harmonic::new(peaks.len(), 0.7).sum(peaks, 15.0).0
 }
 
 /// How hard the last step is.
@@ -212,13 +304,13 @@ fn effort(steps: &[Step], runs: &[Run], edge: f64, rate: f64) -> f64 {
         effort += 12.5 * f64::from(way.min(HALF_PLATE * 2.0)) / f64::from(HALF_PLATE * 6.0) / time.sqrt();
     }
     let last = before.last();
-    if let Some(last) = last.filter(|_| here.turned) {
-        effort *= pow(if here.spare.is_none() { 0.95 } else { 0.93 }, sameness(&runs[..=last.run]));
+    if last.is_some() && here.turned {
+        effort *= pow(if here.spare.is_none() { 0.95 } else { 0.93 }, sameness(&runs[..runs.len() - 1]));
     }
 
     // Many catches on one line are nothing but holding a key.
     let even = |last: &&Step| here.side() != 0 && here.side() == last.side() && (here.speed() / last.speed() - 1.0).abs() <= 0.05;
-    effort *= pow_whole(0.5, before.iter().rev().take(10).take_while(even).count() as u32);
+    effort *= pow_whole(0.5, before.iter().rev().take_while(even).count() as u32);
 
     if let Some(left) = here.spare.filter(|left| *left <= 30.0) {
         let mut edge = edge;
