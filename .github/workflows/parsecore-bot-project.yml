@@ -46,6 +46,13 @@ jobs:
       - name: Verify the logic
         run: uv run --script .github/parsecore-bot/project_sync.py --self-test
 
+      - name: Update the labels
+        if: ${{ steps.app-token.outputs.token && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: uv run --script .github/parsecore-bot/pr_labels.py --all
+
       - name: Update the project
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
