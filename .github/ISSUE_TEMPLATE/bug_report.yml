@@ -1,25 +1,26 @@
-name: 🐛 Bug Report
-description: Panics, parse errors, or other incorrect behavior
+name: Bug report
+description: Report a panic, a map that is read or written incorrectly, or other unexpected behavior.
 labels: ["Type: Bug", "Status: Needs Triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to report a bug!
-        For **wrong pp / star rating values**, please use the dedicated *PP / Star Rating Mismatch* template instead.
+        If the stars or pp are wrong, please use the **Wrong stars or pp** form instead.
+
+        If a map can make ParseCore panic, hang or use excessive memory, please don't report it here. Email [security@olib.dev](mailto:security@olib.dev) as described in our [security policy](https://github.com/O-Lib/parsecore-rust/blob/master/SECURITY.md).
   - type: textarea
     id: what-happened
     attributes:
       label: What happened?
-      description: What did you expect, and what happened instead?
-      placeholder: Decoding this map returns an error, but osu! loads it fine...
+      description: Describe what you expected and what ParseCore did instead.
+      placeholder: After reading and writing this map, the second timing point is missing. osu! shows it in the original file.
     validations:
       required: true
   - type: textarea
     id: reproduce
     attributes:
-      label: Minimal reproduction
-      description: The smallest code snippet that reproduces the issue. Attach the `.osu` file (zip it) or give the beatmap ID.
+      label: Code to reproduce the issue
+      description: Please keep the example as short as possible.
       render: rust
       placeholder: |
         use parsecore::Beatmap;
@@ -28,24 +29,30 @@ body:
     validations:
       required: true
   - type: textarea
+    id: beatmap
+    attributes:
+      label: Beatmap
+      description: If the issue only affects certain maps, link one of them. If it isn't on the osu! website, attach the `.osu` file as a ZIP.
+      placeholder: https://osu.ppy.sh/beatmaps/5514993
+  - type: textarea
     id: backtrace
     attributes:
       label: Panic message and backtrace
-      description: If the bug is a panic, paste the message and the output of `RUST_BACKTRACE=1`.
+      description: For a panic, run your program with `RUST_BACKTRACE=1` and paste the full output.
       render: text
   - type: input
     id: version
     attributes:
-      label: parsecore version
-      description: "`cargo tree -p parsecore`"
-      placeholder: "1.2.3"
+      label: ParseCore version
+      description: Run `cargo tree -p parsecore`. If you installed it from GitHub, include the commit.
+      placeholder: "1.0.0"
     validations:
       required: true
   - type: input
     id: rust
     attributes:
-      label: Rust version & OS
-      description: "`rustc -vV`"
-      placeholder: "rustc 1.88.0, macOS 15 (arm64)"
+      label: Rust version and operating system
+      description: Run `rustc -vV` to find your Rust version.
+      placeholder: Rust 1.88.0, Windows 11 (x86_64)
     validations:
       required: true
