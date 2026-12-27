@@ -4,12 +4,16 @@
   "timezone": "Europe/Berlin",
   "schedule": ["before 8am on monday"],
   "prConcurrentLimit": 5,
+  "minimumReleaseAge": "7 days",
   "labels": ["Type: Chore", "PA: Pending All Reviewers"],
   "semanticCommits": "enabled",
   "platformAutomerge": true,
   "lockFileMaintenance": {
     "enabled": true,
     "schedule": ["before 8am on the first day of the month"]
+  },
+  "pep723": {
+    "managerFilePatterns": ["/^\\.github/parsecore-bot/.+\\.py$/"]
   },
   "packageRules": [
     {
@@ -33,7 +37,14 @@
       "addLabels": ["Scope: CI"]
     },
     {
-      "description": "Auto-merge minor and patch action bumps once CI passes.",
+      "description": "The bot's Python packages count as CI, and we merge their updates by hand.",
+      "matchManagers": ["pep723"],
+      "semanticCommitType": "chore",
+      "semanticCommitScope": "ci",
+      "addLabels": ["Scope: CI"]
+    },
+    {
+      "description": "Auto-merge minor and patch action bumps once CI passes. They are at least 7 days old by then.",
       "matchManagers": ["github-actions"],
       "matchUpdateTypes": ["minor", "patch"],
       "automerge": true
