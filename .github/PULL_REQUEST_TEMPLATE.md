@@ -1,74 +1,52 @@
-## Summary
+<!--
+Please write the title as type(scope): subject, for example "fix(catch): correct the hyper dash timing".
+Add an exclamation mark before the colon if existing code has to be changed after updating.
+-->
 
-<!-- What does this pull request do? Keep it short. -->
+### Summary
 
-Closes #<!-- issue number -->
-
----
+<!-- What does this pull request change, and why? To close an issue, add "Closes #" followed by its number. -->
 
 ### Type of change
 
 - [ ] Bug fix
-- [ ] New functionality
-- [ ] Algorithm update (the game changed how something is rated)
-- [ ] Performance improvement
+- [ ] New feature
+- [ ] Algorithm update (osu! changed how it calculates a value)
+- [ ] Performance
 - [ ] Documentation
 - [ ] Tests
-- [ ] Chore / tooling / CI
-
----
+- [ ] Maintenance (refactoring, CI, packaging)
 
 ### Changes
 
-<!-- A short list of what changed, and why. -->
+<!-- List the main changes. -->
 
 -
-
----
 
 ### Accuracy
 
 <!--
-Fill this in for anything that can change a computed value. Write N/A only if
-the change cannot possibly move a number.
+Which stars, pp or other values can change? How did you compare them with osu!, and on how many maps or scores?
+Passing tests aren't enough here. Their expected values came from the game, so they can't show a mistake if they
+were changed together with the code.
+
+If no value can change, say so and explain why.
 -->
-
-**Values affected:** <!-- none, or: catch star rating on beatmaps with hyper dashes -->
-
-**How you checked it:**
-
-<!--
-Say what you compared and over how many cases. "The existing tests pass" is not
-enough on its own: those tests pin values that were taken from the game in the
-first place, so a wrong change to both would still look green.
--->
-
----
 
 ### Testing
 
-```bash
-cargo test
-cargo clippy --all-targets -- -D warnings
-cargo fmt --check
-```
-
-<!-- Paste anything worth seeing, such as a before and after value. -->
-
----
+<!-- Describe what you tested beyond the commands in the checklist. Benchmarks and before/after values are welcome. -->
 
 ### Breaking changes
 
-<!-- If this breaks an existing API, describe the migration path. -->
+<!-- What stops working, and how do users update their code? -->
 
-N/A
-
----
+None
 
 ### Checklist
 
-- [ ] No value the library already gets right has moved, or the change is the point and is evidenced above
-- [ ] Precision and ordering details left intact (`f32` widths, `pow_whole`, integer division, draw order, unstable sorts)
-- [ ] Tests added or updated
-- [ ] `cargo test`, `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` are clean
-- [ ] Documentation updated where it says something different now
+- [ ] `cargo test`, `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` pass
+- [ ] Values that already matched the game are unchanged, or the Accuracy section explains why they had to change
+- [ ] Calculations keep their order and precision (`f32`, `pow_whole`, integer division, draw order, unstable sorts)
+- [ ] Tests and documentation are up to date
+- [ ] This adds no dependencies, `unsafe` code or real beatmaps

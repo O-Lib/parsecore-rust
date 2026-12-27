@@ -1,0 +1,49 @@
+name: ParseCore Bot Fork reviews
+
+# A review on a pull request from a fork can't use the app's secrets. This runs afterwards on the default
+# branch, where it can, and never touches the code from the fork.
+on:
+  workflow_run:
+    workflows: ["ParseCore Bot triage"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  # Only real updates share a queue. Otherwise a skipped run could cancel one that is still waiting.
+  group: forks-${{ github.event.workflow_run.event == 'pull_request_review' && github.event.workflow_run.head_repository.full_name != github.repository && 'update' || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Update after a review
+    if: ${{ github.event.workflow_run.event == 'pull_request_review' && github.event.workflow_run.head_repository.full_name != github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Mint app token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-organization-projects: write
+          permission-issues: write
+          permission-pull-requests: write
+
+      - uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Update the labels
+        continue-on-error: true # one failing pull request must not stop the project update
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: uv run --script .github/parsecore-bot/pr_labels.py --all
+
+      - name: Update the project
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: uv run --script .github/parsecore-bot/project_sync.py

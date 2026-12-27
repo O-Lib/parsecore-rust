@@ -49,5 +49,66 @@
       "pass": "The size is fine for a review.",
       "fail": "This adds more than {limit} lines. If you can, please split it into smaller pull requests. They are quicker to review, and wrong values are easier to spot."
     }
+  },
+  "project": {
+    "enabled": true,
+    "number": 5,
+    "live_branch": "release",
+    "skip_bots": true,
+    "fields": {
+      "status": "Status",
+      "ruleset": "Ruleset",
+      "block_reason": "Block Reason",
+      "impact": "Impact",
+      "planned": "Planned for next deploy?",
+      "approval": "Maintainers Approval to Deploy",
+      "breaking": "Are there Breaking changes?"
+    },
+    "status": {
+      "issue": "Pending Issues",
+      "todo": "Pending Todo",
+      "progress": "In Progress",
+      "ready": "Progress Done",
+      "approved": "Pending Maintainers Review",
+      "merged": "Pending Deploy",
+      "live": "Deployed",
+      "blocked": "Blocked Deploy"
+    },
+    "options": {
+      "yes": "Yes",
+      "no": "No",
+      "waiting": "Approval Waiting",
+      "rejected": "No Approval",
+      "approved": "Approved"
+    },
+    "rulesets": {
+      "osu": "osu!",
+      "taiko": "osu!taiko",
+      "catch": "osu!catch",
+      "mania": "osu!mania",
+      "ci": "CI",
+      "issue": "Tasks (Issues)"
+    },
+    "blocked_by": {
+      "Status: Blocked": "Waiting for another issue or pull request",
+      "PR: Do Not Merge": "Can't be merged in its current state"
+    },
+    "planned_labels": ["Priority: Critical", "Priority: High"],
+    "impact": {
+      "Scope: PP": "Stars and pp",
+      "Scope: Rulesets": "Game modes",
+      "Scope: Beatmap": "Reading and writing maps",
+      "Scope: Mods": "Mods",
+      "Scope: Scoring": "Scores",
+      "Type: Docs": "Documentation",
+      "Scope: CI": "CI",
+      "Scope: Packaging": "Packaging"
+    },
+    "assign": {
+      "maintainers": ["Error44s", "DevilPedrow"],
+      "by_label": {
+        "Scope: Beatmap": "DevilPedrow"
+      }
+    }
   }
 }

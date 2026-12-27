@@ -1,29 +1,35 @@
-name: ✨ Feature Request
-description: Suggest new functionality for parsecore
+name: Feature request
+description: Suggest a new feature or an improvement to an existing one.
 labels: ["Type: Feature", "Status: Needs Triage"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        ParseCore has no dependencies and no `unsafe` code, and we want to keep it that way. Please keep this in mind when you suggest a feature.
   - type: textarea
     id: problem
     attributes:
-      label: Problem statement
-      description: What can't you do right now? Describe the problem, not just the solution.
-      placeholder: I want to read a beatmap's storyboard, but ParseCore only decodes the beatmap itself...
+      label: What are you trying to do?
+      description: Describe your use case and what ParseCore can't do yet.
+      placeholder: I'm building a map viewer and need the storyboard sprites, but ParseCore only gives me the storyboard as text.
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: Proposed API
-      description: How would you like to use it? A code example helps a lot.
+      label: Suggested API
+      description: Show how you would like to use the feature. A rough sketch is enough.
       render: rust
       placeholder: |
         use parsecore::Beatmap;
 
-        let sprites = Beatmap::from_path("map.osu")?.sprites();
-    validations:
-      required: true
+        let map = Beatmap::from_path("map.osu")?;
+        for sprite in map.sprites() {
+            println!("{}", sprite.path);
+        }
   - type: textarea
     id: alternatives
     attributes:
-      label: Alternatives considered
-      placeholder: I currently work around it by reading the file myself, which means parsing it twice...
+      label: Current workaround
+      description: If you already have a workaround, describe it and what makes it impractical.
+      placeholder: I read the file a second time with my own parser, which doubles the loading time.

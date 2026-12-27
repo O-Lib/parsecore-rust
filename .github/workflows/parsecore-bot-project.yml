@@ -1,0 +1,59 @@
+name: ParseCore Bot Project
+
+on:
+  issues:
+    types: [opened, reopened, closed, labeled, unlabeled]
+  pull_request_target:
+    types: [opened, reopened, closed, labeled, unlabeled, ready_for_review, converted_to_draft]
+  pull_request_review:
+    types: [submitted, dismissed]
+  schedule:
+    - cron: "30 5 * * *" # catches what the events missed, such as reviews on pull requests from forks
+  workflow_dispatch: # updates everything that is open or has changed in the last two days
+
+permissions:
+  contents: read
+
+concurrency:
+  # Reviews have their own queue. Otherwise a skipped review could cancel an update that is still waiting.
+  group: project-${{ github.event.pull_request.number || github.event.issue.number || 'all' }}-${{ github.event_name == 'pull_request_review' && 'review' || 'update' }}
+  cancel-in-progress: false
+
+jobs:
+  project:
+    name: Update the project
+    # Reviews on pull requests from forks don't have access to the app's secrets.
+    if: ${{ github.event_name != 'pull_request_review' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Mint app token
+        id: app-token
+        continue-on-error: true # if this fails, the script explains what is missing
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-organization-projects: write
+          permission-issues: write
+          permission-pull-requests: write
+
+      - uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Verify the logic
+        run: uv run --script .github/parsecore-bot/project_sync.py --self-test
+
+      - name: Update the labels
+        if: ${{ steps.app-token.outputs.token && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: uv run --script .github/parsecore-bot/pr_labels.py --all
+
+      - name: Update the project
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: uv run --script .github/parsecore-bot/project_sync.py
