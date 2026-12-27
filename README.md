@@ -15,9 +15,21 @@
 
 > [!NOTE]
 > You are on the `pp-dev` branch. Its stars and pp are the ones of osu!'s own
-> [`pp-dev` branch](https://github.com/ppy/osu/tree/pp-dev) at commit `a81848d82a`, which the game doesn't use yet. For
+> [`pp-dev` branch](https://github.com/ppy/osu/tree/pp-dev) at commit `f83e358ee2`, which the game doesn't use yet. For
 > the stars and pp that players get today, use
 > [`master`](https://github.com/O-Lib/parsecore-rust/tree/master).
+
+<p align="center">
+  <picture align="center">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/O-Lib/parsecore-rust/master/assets/speed-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/O-Lib/parsecore-rust/master/assets/speed-light.svg">
+    <img alt="Bar chart: ParseCore-Rust takes 1.2 ms, osu! 6.1 ms, ParseCore-JS 13.7 ms and ParseCore for Python 468 ms." src="https://raw.githubusercontent.com/O-Lib/parsecore-rust/master/assets/speed-light.svg">
+  </picture>
+</p>
+
+<p align="center">
+  <i>Reading an osu! map with 1,000 objects and calculating its stars and pp.</i>
+</p>
 
 ### Overview
 
@@ -186,8 +198,8 @@ changed since osu! 2026.1204.0, so we compared it with that version:
 
 | | Compared | Different |
 |---|---|---|
-| stars, their parts, pp and its parts: 19 real maps and thousands of random ones, with all kinds of mods | 2.6 million values | 0 |
-| stars and pp partway through a map, and the strain of every note: made-up maps with all kinds of mods | over 30 million values | 0, except for the second object |
+| stars, their parts, pp and its parts: thousands of made-up maps, with all kinds of mods | 4.5 million values | 0, except for Hidden with Freeze Frame |
+| stars and pp partway through a map, and the strain of every note: made-up maps with all kinds of mods | over 17 million values | 0, except for the second object and Hidden with Freeze Frame |
 | scores from before lazer: points, bonus and multipliers | 2,564 maps with mods | 0 |
 | notes in every mode, and hit windows | 1,962 maps with mods | 0 |
 | maps that were read, written and read again | 254 real maps | 0 |
@@ -195,7 +207,10 @@ changed since osu! 2026.1204.0, so we compared it with that version:
 On most mania maps and a few osu! maps, osu! shows 0 stars after the second object, because its live pp still remembers
 the empty strain from the first one. ParseCore shows the stars that osu! gives a map with just those two objects.
 
-We also broke another 238,143 maps on purpose, and none of them made ParseCore panic or hang. `cargo test` checks a
+With Hidden and Freeze Frame together, osu! can give two slightly different values, depending on which mod comes first in
+the list. ParseCore always gives the ones for Freeze Frame first.
+
+We also broke another 355,283 maps on purpose, and none of them made ParseCore panic or hang. `cargo test` checks a
 smaller part of all this. It uses made-up maps, because the real ones belong to their mappers.
 
 `pow`, `sin` and similar functions come from the operating system. Linux and macOS round a few of them differently than
@@ -206,7 +221,21 @@ differently, so ParseCore stops them from doing that.
 
 ### Speed
 
-These are averages over 162 to 240 real maps, compared with our first Rust version. The times include reading the file:
+We gave osu! and our three libraries the same made-up maps with 1,000 objects, one for each mode. Each of them had to read
+the file and calculate the stars and the pp of a perfect score. All four got the same values:
+
+| | Rust | osu! (C#) | JS | Python |
+|---|---|---|---|---|
+| osu! | 1.2 ms | 6.1 ms | 13.7 ms | 468 ms |
+| taiko | 0.6 ms | 4.4 ms | 8.2 ms | 202 ms |
+| catch | 0.5 ms | 5.6 ms | 11.1 ms | 362 ms |
+| mania | 0.3 ms | 1.7 ms | 3.7 ms | 77 ms |
+
+The times are medians after a warm-up, measured on the same PC with osu! 2026.1204.0 on .NET 10, Node.js 24.22 and
+Python 3.13.
+
+We also compared ParseCore-Rust with our first Rust version, on 162 to 240 real maps. These times are averages and include
+reading the file too:
 
 | | Before | Now | | Memory before | Memory now |
 |---|---|---|---|---|---|
