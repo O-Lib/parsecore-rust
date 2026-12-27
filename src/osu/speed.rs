@@ -22,7 +22,7 @@
 
 //! How hard it is to tap the notes: how fast they are and how their rhythm changes.
 
-use super::steps::{Step, Steps, double_tap};
+use super::steps::{Step, Steps};
 use crate::{
     math::{add_up, from_bpm, logistic, pow, progress, smooth_bell, to_bpm, within},
     mods::{Mod, Mods},
@@ -135,7 +135,7 @@ impl Speed {
         // Two notes that can be hit with one double tap are more like a single one.
         let double = i.checked_sub(1).map_or(0.0, |last| steps.near[last].gap * step.double_tap);
         let mut fast = 0.0;
-        let gap = step.gap + double * 0.4;
+        let gap = step.gap + double * 0.65;
         if to_bpm(gap, 4.0) > 200.0 {
             fast = self.fast.get(gap, || pow((from_bpm(200.0, 4.0) - gap) / 44.0, 2.1));
         }
@@ -246,8 +246,6 @@ impl Speed {
                     } else {
                         self.islands.push((island, 1));
                     }
-                    let double_tap = if last + 1 == now { note.double_tap } else { double_tap(note, &list[last], steps.great) };
-                    value *= 1.0 - double_tap * 0.75;
 
                     let old = (MEMORY - (step.time - note.time)) / MEMORY;
                     let few = (count - (i - now)) as f64 / count as f64;
@@ -278,6 +276,7 @@ impl Speed {
             island.notes += left as i32;
         }
         total *= progress(f64::from(island.notes), 22.0, 3.0);
+        total *= 1.0 - step.double_tap;
         (4.0 + total * 1.5).sqrt() / 2.0
     }
 

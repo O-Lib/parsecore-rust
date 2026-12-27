@@ -121,7 +121,7 @@ impl Aim {
             off: mods.has(Mod::Autopilot),
             pull: mods.has(Mod::Magnetised).then(|| 1.0 - f64::from(mods.pull)),
             od_bonus: 0.985 + steps.od.max(0.0) * steps.od.max(0.0) / 4000.0,
-            small: steps.small * 0.9,
+            small: steps.small,
             fade: Fade::new(0.2),
             tempo: Known::new(),
             agilities: Known::new(),
@@ -142,7 +142,7 @@ impl Aim {
         } else if i > 1 {
             // Without flow there is nothing to choose from, and flow needs two notes before this one.
             let (lazy, plain) = (Reach::new(steps, i, true), Reach::new(steps, i, false));
-            let agility = self.agility(steps, i) * 32.5;
+            let agility = self.agility(steps, i) * 39.9;
             let repetition = repetition(steps, i);
             let mut choose = |reach: Reach| {
                 let choice = self.choice(steps, i, reach, repetition, agility)?;
@@ -163,7 +163,7 @@ impl Aim {
         let small = self.small;
         let mut choices = take(&mut self.choices);
         for choice in &mut choices {
-            choice.flow = (pow(choice.flow, 1.35) + small) * choice.stacked * 260.0;
+            choice.flow = (pow(choice.flow, 1.32) + small) * choice.stacked * 277.0;
         }
         for choice in &mut choices {
             choice.jumps = part(choice.snap) + part(choice.agility);
@@ -196,7 +196,7 @@ impl Aim {
         if stacked == 0.0 {
             return None;
         }
-        let snap = self.snap(steps, i, reach, repetition) * 78.3;
+        let snap = self.snap(steps, i, reach, repetition) * 83.5;
         Some(Choice { snap, agility, flow: flow(steps, i, reach), stacked, jumps: 0.0, value: 0.0 })
     }
 
@@ -215,12 +215,13 @@ impl Aim {
             }
             wide *= speed.min(last_distance / last.slow_gap);
             if i > 2 {
-                let apart = (steps.near[i - 3].at - last.at).length();
-                if apart < 1.0 {
-                    wide *= 1.0 - 0.55 * f64::from(1.0 - apart);
+                // Going back and forth between the same two places is easier.
+                let apart = f64::from((steps.near[i - 3].at - last.at).length() * steps.scale);
+                if apart < RADIUS {
+                    wide *= 1.0 - 0.55 * smoother(apart, RADIUS, 0.0) * progress(step.lazy_jump, RADIUS, DIAMETER * 1.5);
                 }
             }
-            snap += wide * 2.2;
+            snap += wide * 2.1;
         }
 
         let last_speed = last_distance / last.gap;
@@ -229,13 +230,13 @@ impl Aim {
             let (now, before) = ((distance / step.gap).max(DIAMETER / step.gap), last_speed.max(DIAMETER / last.gap));
             let changed = (before - now).abs();
             let bonus = (DIAMETER * 1.25 / short).min(changed) * smooth(changed / before.max(now), 0.0, 1.0);
-            snap += bonus * cube(short / long) * 0.85;
+            snap += bonus * cube(short / long) * 0.8;
         }
         if let Some(speed) = reach.drag_speed {
-            snap += (if speed < 1.0 { speed } else { pow(speed, 0.75) }) * 1.35;
+            snap += (if speed < 1.0 { speed } else { pow(speed, 0.75) }) * 1.3;
         }
-        snap += steps.small * 3.25;
-        snap * self.tempo.get(step.gap, || 1.0 / (1.0 - pow(0.03, pow(step.gap / 1000.0, 0.65))))
+        snap += steps.small * 2.3;
+        snap * self.tempo.get(step.gap, || 1.0 / (1.0 - pow(0.03, pow(step.gap / 1000.0, 0.6))))
     }
 
     /// The difficulty of starting and stopping quickly.
@@ -248,7 +249,7 @@ impl Aim {
             let rhythm = cube(step.gap.min(last.gap) / step.gap.max(last.gap));
             turns = (1.0 - step.acute.min(last.acute_cubed)) * rhythm * progress(last.lazy_jump, RADIUS, DIAMETER) * 0.8;
         }
-        (1.0 + turns) * 10_000_000.0 / self.agilities.get(time, || pow(time, 3.1)) + steps.small * 5.0
+        (1.0 + turns) * 20_000_000.0 / self.agilities.get(time, || pow(time, 3.3)) + steps.small * 5.0
     }
 
     /// Players choose between jumping and flowing, whatever is easier.
@@ -318,14 +319,14 @@ fn flow(steps: &Steps, i: usize, reach: Reach) -> f64 {
     if let Some(next) = steps.near.get(i + 1).filter(|next| !next.angle.is_nan() && !step.angle.is_nan()) {
         // A turn belongs to the note in its middle, so the rounder one of two turns decides.
         let (slower, turn) = if step.acute < next.acute { (last_speed, step) } else { (reach.next_speed, next) };
-        flow += slower.min(speed) * turn.acute * turn.apart * 0.92;
+        flow += slower.min(speed) * turn.acute * turn.apart * 0.78;
     }
     if last_speed.max(speed) != 0.0 {
         /// Faster changes are jumps, not flow.
         const MOST: f64 = DIAMETER * 1.1;
         let (now, before) = ((distance / step.gap).min(MOST / step.gap), last_speed.min(MOST / last.gap));
         let changed = (before - now).abs();
-        flow += changed * smooth(changed / before.max(now), 0.0, 1.0) * cube(short / long) * step.apart * 2.1;
+        flow += changed * smooth(changed / before.max(now), 0.0, 1.0) * cube(short / long) * step.apart * 2.0;
     }
     if let Some(speed) = reach.drag_speed {
         flow += speed;

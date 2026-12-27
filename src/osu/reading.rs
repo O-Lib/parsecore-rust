@@ -97,7 +97,7 @@ impl Reading {
             value *= 0.1;
         }
         value *= self.factor;
-        value = value * (1.0 - left) * 2.5;
+        value = value * (1.0 - left) * 2.24;
         let start = *self.start.get_or_insert(step.time);
         if value != 0.0 && step.time <= start + KNOWN {
             let part = blend(1.0, 10.0, within((step.time - start) / KNOWN, 0.0, 1.0));
@@ -120,7 +120,7 @@ impl Reading {
             ahead *= next.spread;
         }
         let seen = passed + ahead;
-        let short = self.short.get(preempt, || pow((500.0 - preempt + (preempt - 500.0).abs()) / 2.0, 2.5) / 140_000.0);
+        let short = self.short.get(preempt, || pow((500.0 - preempt).max(0.0) / 1000.0, 2.5) * 227.0);
         // Most notes are easy to read. The root is never less than the power below, and faster.
         let easy = seen.max(1.0) * seen.max(1.0).powi(3).sqrt().sqrt() * 1.001 * 0.4 * speed < 2.5;
         if easy && short == 0.0 && !self.hidden {
@@ -131,7 +131,18 @@ impl Reading {
         let dense = if easy { 0.0 } else { (pow(seen, 1.7) * 0.4 * turns * speed - 2.5).max(0.0) };
         let dense = if dense == 0.0 { 0.0 } else { pow(dense, 0.45) * 2.4 };
         let hidden = if self.hidden { self.hidden(steps, i, preempt, coming, passed, turns, speed) } else { 0.0 };
-        norm(1.5, &[short * (turns * speed), hidden, dense]) * (1.0 / (1.0 - self.tempo.after(step.gap)))
+        // Having less time to look is harder.
+        let hurry = 1.0 / (1.0 - self.tempo.after(step.gap));
+        let short = if short == 0.0 {
+            0.0
+        } else {
+            // On slow parts it counts less and less how short the notes are visible.
+            let fast = step.jump / step.gap * hurry * 10.0;
+            let more = short - fast;
+            let base = if more > 0.0 { fast + (1.0 + more).ln() } else { short };
+            (25.0 * base + 0.06 * fast * short) * turns
+        };
+        norm(1.5, &[short, hidden * hurry, dense * hurry])
     }
 
     /// How much harder a note is to read with Hidden.
@@ -152,7 +163,7 @@ impl Reading {
 
     /// The sum of all notes, and about how many of them are hard.
     pub fn finish(self, harmonic: &Harmonic) -> (f64, f64) {
-        let (value, weights) = harmonic.sum(self.all.clone(), 1.0);
+        let (value, weights) = harmonic.sum(self.all.clone(), 4.0);
         let top = value / weights;
         if weights == 0.0 || top == 0.0 {
             return (value, 0.0);

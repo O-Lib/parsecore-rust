@@ -128,7 +128,8 @@ pub(super) struct Steps {
     pub great: f64,
     /// The overall difficulty with the speed of the music.
     pub od: f64,
-    scale: f32,
+    /// Turns pixels into the measure of all distances.
+    pub scale: f32,
     /// Whether the notes come in the order of time. Only then it is known what is out of reach.
     pub sorted: bool,
     before: Option<Before>,
@@ -244,7 +245,7 @@ impl Steps {
             step.change = change(step, last, self.great * 0.3);
             if !step.angle.is_nan() && !last.angle.is_nan() {
                 let turned = ((step.angle - last.angle).abs() / 2.0).sin() * 180.0 / (step.gap * 0.1);
-                step.swing = 0.8 + (turned / 270.0).sqrt();
+                step.swing = 0.75 + 0.3 * (1.0 + turned / 2.0).log10();
             }
         }
         if let [.., old, last, second, third] = &mut self.near[..] {
@@ -388,15 +389,18 @@ impl Step {
 }
 
 /// How easily a note and the one before can be hit with a double tap, from 0 to 1.
-pub(super) fn double_tap(step: &Step, last: &Step, great: f64) -> f64 {
+fn double_tap(step: &Step, last: &Step, great: f64) -> f64 {
     let (now, then) = (step.delta.max(1.0), last.delta.max(1.0));
-    let ratio = now / now.max((then - now).abs());
     let great = if step.spinner { 0.0 } else { great };
-    let window = (now / great).min(1.0);
-    let window = window * window * window * window * window;
     let near = progress(step.lazy_jump, DIAMETER, RADIUS);
-    let easy = near * (1.0 - window);
-    if ratio == 1.0 || easy == 0.0 { 0.0 } else { 1.0 - pow(ratio, easy) }
+    let easy = near * (1.0 - cube((now / great).min(1.0)));
+    if easy == 0.0 {
+        return 0.0;
+    }
+    // Slower than this nobody hits both with one tap. The closer the notes are, the longer it stays easy.
+    let slowest = then.min(great);
+    let slow = progress(now, slowest / 2.0 * near, slowest);
+    if slow == 1.0 { 0.0 } else { 1.0 - pow(slow, easy) }
 }
 
 /// How much four angles in a row alternate, pi if they don't.

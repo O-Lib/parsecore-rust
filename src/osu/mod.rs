@@ -209,7 +209,10 @@ impl Skills {
         let speed = self.speed.finish(harmonic);
         let (reading, hard_reading_notes) = self.reading.finish(harmonic);
         let per_other = |sliders: f64, all: f64| sliders / (all - sliders).max(1.0);
-        let aim_stars = |value: f64| pow(value, 0.63) * 0.02275;
+        // Long maps are harder to aim through.
+        let long = notes.len() as f64 / 2000.0;
+        let longer = 0.975 + 0.18 * long.min(1.0) + if long > 1.0 { long.log10() * 0.2 } else { 0.0 };
+        let aim_stars = |value: f64| pow(value * longer, 0.64) * 0.02105;
         let stars = |value: f64| value.sqrt() * 0.0675;
 
         result.aim = aim_stars(aim.value);
@@ -228,7 +231,7 @@ impl Skills {
 
         let dark = result.flashlight.map_or(0.0, |stars| 25.0 * (stars * stars));
         let all = [4.0 * cube(result.aim), harmonic_pp(result.speed), together(harmonic_pp(result.reading), dark)];
-        result.stars = (norm(1.1, &all) * 1.12).cbrt();
+        result.stars = (norm(1.1, &all) * 1.12).cbrt() * 0.975;
 
         result.points_per_object = points_per_object(notes);
         result.classic_factor = factor as f64;

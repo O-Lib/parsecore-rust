@@ -178,8 +178,7 @@ impl Play<'_> {
             let dropped = within(dropped, 0.0, map.hard_aim_sliders);
             difficulty *= (1.0 - map.slider_factor) * cube(1.0 - dropped / map.hard_aim_sliders) + map.slider_factor;
         }
-        let long = if self.total > 2000.0 { (self.total / 2000.0).log10() * 0.5 } else { 0.0 };
-        let mut value = 4.0 * cube(difficulty) * (0.95 + 0.35 * (self.total / 2000.0).min(1.0) + long);
+        let mut value = 4.0 * cube(difficulty);
         if self.misses > 0.0 {
             value *= miss_penalty((self.misses + breaks).min(self.imperfect + self.tick_miss), map.hard_aim_notes);
         }
