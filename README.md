@@ -262,6 +262,11 @@ not affiliated with ppy.
 ### Contributors
 
 <!-- contributors:start -->
+<table>
+  <tr>
+    <td align="center"><a href="https://github.com/Error44s"><img src="https://avatars.githubusercontent.com/u/75933735?v=4?s=100" width="80" height="80" alt="Error44s" /><br /><sub><b>Error44s</b></sub></a></td>
+  </tr>
+</table>
 <!-- contributors:end -->
 
 <div align="center">
