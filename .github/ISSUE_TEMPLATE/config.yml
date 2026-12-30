@@ -5,4 +5,4 @@ contact_links:
     about: Ask us on Discord if you have a question or need help with ParseCore.
   - name: Report a security vulnerability
     url: https://github.com/O-Lib/parsecore-rust/blob/master/SECURITY.md
-    about: Please report vulnerabilities privately to security@olib.dev, not in a public issue.
+    about: Please report vulnerabilities privately to security@o-lib.dev, not in a public issue.

@@ -7,7 +7,7 @@ body:
       value: |
         If the stars or pp are wrong, please use the **Wrong stars or pp** form instead.
 
-        If a map can make ParseCore panic, hang or use excessive memory, please don't report it here. Email [security@olib.dev](mailto:security@olib.dev) as described in our [security policy](https://github.com/O-Lib/parsecore-rust/blob/master/SECURITY.md).
+        If a map can make ParseCore panic, hang or use excessive memory, please don't report it here. Email [security@o-lib.dev](mailto:security@o-lib.dev) as described in our [security policy](https://github.com/O-Lib/parsecore-rust/blob/master/SECURITY.md).
   - type: textarea
     id: what-happened
     attributes:

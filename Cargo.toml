@@ -1,16 +1,16 @@
 [package]
 name = "parsecore"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 rust-version = "1.88"
 description = "A Rust library for osu! beatmaps: parsing, mods, star rating and performance points."
 readme = "README.md"
 license = "MIT"
 authors = [
-    "Error44 <error44@olib.dev>",
-    "DevilPedrow <devilpedrow@olib.dev>",
+    "Error44 <error44@o-lib.dev>",
+    "DevilPedrow <devilpedrow@o-lib.dev>",
 ]
-homepage = "https://github.com/O-Lib/parsecore-rust"
+homepage = "https://o-lib.dev/rust/"
 repository = "https://github.com/O-Lib/parsecore-rust"
 documentation = "https://docs.rs/parsecore"
 keywords = ["osu", "beatmap", "difficulty", "performance", "pp"]

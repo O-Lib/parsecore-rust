@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.1
+
+The emails in 1.0.0 are on olib.dev, but our domain is o-lib.dev. The code hasn't changed, so all stars and pp are the
+same as before.
+
+### Bug fixes
+- **security:** send reports to security@o-lib.dev; please don't use the address from 1.0.0
+- **packaging:** the authors have their emails on o-lib.dev, and the homepage is https://o-lib.dev/rust/
+
 ## 1.0.0
 
 This is the first public release of ParseCore for Rust. We rebuilt it from scratch, with its own structure and a much
