@@ -15,7 +15,7 @@ please update before reporting, because the issue may already be fixed.
 
 Please don't open a public GitHub issue for a security vulnerability.
 
-Send a report to [security@olib.dev](mailto:security@olib.dev) with the subject
+Send a report to [security@o-lib.dev](mailto:security@o-lib.dev) with the subject
 line:
 
 ```
