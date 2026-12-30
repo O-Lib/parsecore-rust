@@ -62,7 +62,7 @@ It also applies when someone is officially representing the project in public.
 ### Enforcement
 
 Report abusive, harassing, or otherwise unacceptable behaviour to the
-maintainers at [conduct@olib.dev](mailto:conduct@olib.dev). Every report is
+maintainers at [conduct@o-lib.dev](mailto:conduct@o-lib.dev). Every report is
 reviewed and investigated promptly and fairly, and the privacy and security of
 the reporter is respected.
 
