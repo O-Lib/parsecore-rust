@@ -1,21 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="580" height="118" viewBox="0 0 580 118" role="img" font-family="-apple-system,BlinkMacSystemFont,&quot;Segoe UI&quot;,Helvetica,Arial,sans-serif" font-size="12" fill="#c9d1d9">
-  <title>ParseCore-Rust: 1.2 ms, osu! (C#): 6.1 ms, ParseCore-JS: 13.7 ms, ParseCore (Python): 468 ms</title>
-  <path d="M130.5 0V96" stroke="#7f7f7f" stroke-opacity=".25"/>
-  <text x="130.5" y="111" text-anchor="middle">0 ms</text>
-  <path d="M288.5 0V96" stroke="#7f7f7f" stroke-opacity=".25"/>
-  <text x="288.5" y="111" text-anchor="middle">200 ms</text>
-  <path d="M446.5 0V96" stroke="#7f7f7f" stroke-opacity=".25"/>
-  <text x="446.5" y="111" text-anchor="middle">400 ms</text>
-  <text x="120" y="16" text-anchor="end" font-weight="bold">ParseCore-Rust</text>
-  <rect x="130" y="5" width="1.00" height="14" fill="#b8195f"/>
-  <text x="137.00" y="16" font-weight="bold">1.2 ms</text>
-  <text x="120" y="40" text-anchor="end">osu! (C#)</text>
-  <rect x="130" y="29" width="4.80" height="14" fill="#b8195f"/>
-  <text x="140.80" y="40">6.1 ms</text>
-  <text x="120" y="64" text-anchor="end">ParseCore-JS</text>
-  <rect x="130" y="53" width="10.84" height="14" fill="#b8195f"/>
-  <text x="146.84" y="64">13.7 ms</text>
-  <text x="120" y="88" text-anchor="end">ParseCore (Python)</text>
-  <rect x="130" y="77" width="370.00" height="14" fill="#b8195f"/>
-  <text x="506.00" y="88">468 ms</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="580" height="134" viewBox="0 0 580 134" role="img" font-family="-apple-system,BlinkMacSystemFont,&quot;Segoe UI&quot;,Helvetica,Arial,sans-serif" font-size="12" fill="#e6edf3">
+  <title>ParseCore-Rust: 1.3 ms, ParseCore-JS: 5.0 ms, osu! (C#): 6.3 ms, ParseCore (Python): 512 ms</title>
+  <path d="M136.5 0V110" stroke="#7f7f7f" stroke-opacity=".45"/>
+  <text x="136.5" y="127" text-anchor="middle" font-size="11" fill="#9198a1">0 ms</text>
+  <path d="M284.5 0V110" stroke="#7f7f7f" stroke-opacity=".18"/>
+  <text x="284.5" y="127" text-anchor="middle" font-size="11" fill="#9198a1">200 ms</text>
+  <path d="M433.5 0V110" stroke="#7f7f7f" stroke-opacity=".18"/>
+  <text x="433.5" y="127" text-anchor="middle" font-size="11" fill="#9198a1">400 ms</text>
+  <text x="124" y="17" text-anchor="end" font-weight="600">ParseCore-Rust</text>
+  <path d="M137 6H137.47Q137.94 6 137.94 6.47V19.53Q137.94 20 137.47 20H137Z" fill="#d6337c"/>
+  <text x="145.94" y="17" font-weight="600">1.3 ms</text>
+  <text x="124" y="45" text-anchor="end">ParseCore-JS</text>
+  <path d="M137 34H138.85Q140.7 34 140.7 35.85V46.15Q140.7 48 138.85 48H137Z" fill="#d6337c"/>
+  <text x="148.7" y="45" fill="#9198a1">5.0 ms</text>
+  <text x="124" y="73" text-anchor="end">osu! (C#)</text>
+  <path d="M137 62H139.34Q141.68 62 141.68 64.34V73.66Q141.68 76 139.34 76H137Z" fill="#d6337c"/>
+  <text x="149.68" y="73" fill="#9198a1">6.3 ms</text>
+  <text x="124" y="101" text-anchor="end">ParseCore (Python)</text>
+  <path d="M137 90H513Q517 90 517 94V100Q517 104 513 104H137Z" fill="#d6337c"/>
+  <text x="525" y="101" fill="#9198a1">512 ms</text>
 </svg>
