@@ -17,7 +17,7 @@
   <picture align="center">
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/O-Lib/parsecore-rust/master/assets/speed-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/O-Lib/parsecore-rust/master/assets/speed-light.svg">
-    <img alt="Bar chart: ParseCore-Rust takes 1.2 ms, osu! 6.1 ms, ParseCore-JS 13.7 ms and ParseCore for Python 468 ms." src="https://raw.githubusercontent.com/O-Lib/parsecore-rust/master/assets/speed-light.svg">
+    <img alt="Bar chart: ParseCore-Rust takes 1.3 ms, ParseCore-JS 5.0 ms, osu! 6.3 ms and ParseCore for Python 512 ms." src="https://raw.githubusercontent.com/O-Lib/parsecore-rust/master/assets/speed-light.svg">
   </picture>
 </p>
 
@@ -213,10 +213,10 @@ the file and calculate the stars and the pp of a perfect score. All four got the
 
 | | Rust | osu! (C#) | JS | Python |
 |---|---|---|---|---|
-| osu! | 1.2 ms | 6.1 ms | 13.7 ms | 468 ms |
-| taiko | 0.6 ms | 4.4 ms | 8.2 ms | 202 ms |
-| catch | 0.5 ms | 5.6 ms | 11.1 ms | 362 ms |
-| mania | 0.3 ms | 1.7 ms | 3.7 ms | 77 ms |
+| osu! | 1.3 ms | 6.3 ms | 5.0 ms | 512 ms |
+| taiko | 0.8 ms | 4.6 ms | 2.1 ms | 202 ms |
+| catch | 0.6 ms | 6.8 ms | 2.8 ms | 415 ms |
+| mania | 0.3 ms | 2.0 ms | 1.3 ms | 84 ms |
 
 The times are medians after a warm-up, measured on the same PC with osu! 2026.1204.0 on .NET 10, Node.js 24.22 and
 Python 3.13.
